@@ -9,6 +9,9 @@ files:
   - '!electron.vite.config.{js,ts,mjs,cjs}'
   - '!{.eslintignore,.eslintrc.cjs,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
+  # Local build output and app backups kept under app/ must never be packed
+  # into the next build (a 350 MB backup in dist/ once ended up in app.asar).
+  - '!{dist,release}/**'
 # asar stays enabled (electron-builder default). Packaging note: the main
 # process resolves `app/.env` relative to __dirname, which inside a packaged
 # app sits at Contents/Resources/app.asar/out/main — that relative path no
