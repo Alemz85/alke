@@ -199,6 +199,41 @@ def vo2max_as_of(day: date, vo2max_by_date: dict[date, float]) -> float | None:
     return vo2max_by_date[max(candidates)]
 
 
+def zone2_band_for(
+    day: date,
+    hr_max: float,
+    rhr_by_date: dict[date, float],
+    vo2max_by_date: dict[date, float],
+    config: dict,
+) -> tuple[float, float, str]:
+    """The Zone 2 band (low, high as %HRR fractions) the job classifies `day`'s
+    workouts with, plus where it came from: 'fitness' or 'fixed'.
+
+    `user_config.zone2_band_mode` = 'fitness' (the default) anchors the band top
+    at the VT1 implied by the most recent watch VO2max on or before `day`
+    (models.fitness_z2_band), keeping the configured band width. 'fixed' uses the
+    configured zone2_low_frac / zone2_high_frac as before. Fitness mode falls
+    back to the fixed band on any day with no VO2max reading yet, so a missing
+    reading never invents a band. CAUSAL: a later VO2max never reaches back.
+    """
+    from metrics import models
+
+    low = configured_float(config, "zone2_low_frac", 0.60)
+    high = configured_float(config, "zone2_high_frac", 0.70)
+    if (config.get("zone2_band_mode") or "fitness") != "fitness":
+        return low, high, "fixed"
+    band = models.fitness_z2_band(
+        hr_max,
+        rhr_recent_for(day, rhr_by_date),
+        vo2max_as_of(day, vo2max_by_date),
+        config.get("sex"),
+        width_frac=high - low,
+    )
+    if band is None:
+        return low, high, "fixed"
+    return band[0], band[1], "fitness"
+
+
 def configured_float(config: dict, key: str, default: float) -> float:
     """Read a numeric setting, defaulting only for a missing/NULL value."""
     value = config.get(key)
@@ -273,8 +308,6 @@ def run(full: bool, skip_insights: bool = False) -> None:
     samples_by_workout = db.fetch_hr_samples(sb, window_workout_ids)
     swim_sets_by_workout = db.fetch_swim_sets(sb, window_workout_ids)
     swim_offset = configured_float(config, "swim_hr_offset", -10)
-    z2_low = configured_float(config, "zone2_low_frac", 0.60)
-    z2_high = configured_float(config, "zone2_high_frac", 0.70)
 
     computed_rows = []
     for w in window_workouts:
@@ -284,6 +317,7 @@ def run(full: bool, skip_insights: bool = False) -> None:
         full_samples = samples_by_workout.get(w["id"], [])
         samples = samples_within_manual_end(w, full_samples)
         day = workout_local_date(w, tz)
+        z2_low, z2_high, _ = zone2_band_for(day, hr_max, rhr_by_date, vo2max_by_date, config)
         bounds = zone_bounds(hr_max, rhr_recent_for(day, rhr_by_date), z2_low, z2_high)
         is_swim = bool(w["type"]) and "swim" in w["type"].lower()
         tiz = time_in_zones(samples, bounds, swim_hr_offset=swim_offset if is_swim else 0.0)
@@ -471,7 +505,18 @@ def run(full: bool, skip_insights: bool = False) -> None:
         run_insights(sb, all_workouts, daily_metrics, daily_rows, tz)
 
     # ---- Zone 2 fitness model (docs/zone2-fitness-model.md) ----
-    run_zone2_fitness(sb, all_workouts, daily_metrics, daily_rows, days, tz, now)
+    run_zone2_fitness(
+        sb,
+        all_workouts,
+        daily_metrics,
+        daily_rows,
+        days,
+        tz,
+        now,
+        # The Zone 2 band each day's workouts were classified with, stored on the
+        # row so the app shows the band the job used instead of re-deriving it.
+        band_for=lambda d: zone2_band_for(d, hr_max, rhr_by_date, vo2max_by_date, config),
+    )
 
     # ---- goal progress (AI-authored metric_sql, evaluated read-only) ----
     run_goals(sb)
@@ -1200,7 +1245,9 @@ def _uncapped(horizon_days: float) -> float | None:
     return round(horizon_days, 2)
 
 
-def run_zone2_fitness(sb, all_workouts, daily_metrics, daily_rows, days, tz, now) -> None:
+def run_zone2_fitness(
+    sb, all_workouts, daily_metrics, daily_rows, days, tz, now, band_for=None
+) -> None:
     """Zone 2 fitness model v3 DYNAMIC (docs/zone2-fitness-model.md "v3 — locked
     amendments"). The headline index I = D + F, two FIXED-ceiling components:
       - D = durable base ∈ [floor_t, C_D]. LOAD-DRIVEN + DECAYING (v3 pt1): D
@@ -1276,26 +1323,35 @@ def run_zone2_fitness(sb, all_workouts, daily_metrics, daily_rows, days, tz, now
     weekly_z2_min: dict[tuple[int, int], float] = defaultdict(float)
     logged_kcal_by_date: dict[date, float] = defaultdict(float)
     for wk in all_workouts:
-        # Every logged workout's energy is subtracted from the day's active energy
-        # below, ambulatory or not — the ambient channel must credit only what the
-        # workout channel did NOT already see.
-        energy = wk.get("energy_kcal")
-        if energy is not None:
-            logged_kcal_by_date[workout_local_date(wk, tz)] += float(energy)
-        if not models.is_aerobic_modality(wk.get("type")):
-            continue
-        # v5 (TODO.md §6 Part A step 5): walk/hike are excluded from the WORKOUT
-        # channel entirely — not because they don't build, but because their energy
-        # is already inside daily active_energy_kcal and the ambient channel below
-        # credits it from data that exists whether or not a workout was started.
-        # Counting both would double-count, AND would make the index depend on
-        # whether the user pressed "start" — the exact defect this task fixes.
-        if models.is_ambulatory_modality(wk.get("type")):
-            continue
+        wtype = wk.get("type")
         tiz = zones_by_id.get(wk["id"])
+        day = workout_local_date(wk, tz)
+        energy = wk.get("energy_kcal")
+        # v5 (TODO.md §6 Part A step 5): an ordinary walk/hike stays OUT of the
+        # workout channel — its energy is already inside daily active_energy_kcal
+        # and the ambient channel below credits it from data that exists whether
+        # or not a workout was started. Its energy is therefore NOT subtracted from
+        # the ambient bucket either: subtracting it while also dropping it from
+        # this channel made a logged walk worth LESS than the same walk unlogged,
+        # the opposite of the logging-invariance contract.
+        #
+        # v6: a walk that is a deliberate Zone 2 SESSION by the model's own
+        # definition (≥20 min in z2+z3, the same intensity gate every other
+        # modality meets below) is training — an incline treadmill walk, a steep
+        # hike — and is promoted into the workout channel like a run or a ride.
+        # Heart rate is the internal-load measure the channel scores, so grade
+        # reaches it through HR with no separate incline term. Only then is its
+        # energy subtracted from ambient, so it is never counted twice.
+        ambulatory = models.is_ambulatory_modality(wtype)
+        promoted = ambulatory and models.is_deliberate_z2_walk(tiz)
+        if energy is not None and (not ambulatory or promoted):
+            logged_kcal_by_date[day] += float(energy)
+        if not models.is_aerobic_modality(wtype):
+            continue
+        if ambulatory and not promoted:
+            continue
         if not tiz:
             continue
-        day = workout_local_date(wk, tz)
         w_by_date[day] += z2_trimp_from_zones(tiz)
         # INTENTIONAL weighting difference (F8, do-not-change): B's weekly minutes
         # (aerobic_sec) count z3 at FULL weight, whereas the graded stimulus w(t)
@@ -1309,7 +1365,7 @@ def run_zone2_fitness(sb, all_workouts, daily_metrics, daily_rows, days, tz, now
         # Intensity gate (spec §1): ≥20 min in the aerobic band. The spec's second
         # clause (≥20 min at/above the Z2 lower bound) is the SAME quantity — all
         # z2+z3 time is by construction at/above the Z2 lower bound.
-        if aerobic_sec >= 20 * 60:
+        if aerobic_sec >= models.Z2_SESSION_MIN_SEC:
             z2_session_dates[day] += 1
         iso = day.isocalendar()
         weekly_z2_min[(iso.year, iso.week)] += aerobic_sec / 60.0
@@ -1891,8 +1947,17 @@ def run_zone2_fitness(sb, all_workouts, daily_metrics, daily_rows, days, tz, now
                 durable_ceiling=c_durable,
             )
 
+        band_cols = {}
+        if band_for is not None:
+            band_low, band_high, band_source = band_for(day)
+            band_cols = {
+                "z2_band_low_frac": round(band_low, 4),
+                "z2_band_high_frac": round(band_high, 4),
+                "z2_band_source": band_source,
+            }
         rows.append(
             {
+                **band_cols,
                 "date": day.isoformat(),
                 "durable_base": round(durable_base, 2),   # D ∈ [floor_t, C_D]
                 "durable_band_lo": round(band_lo, 2),     # INDEX band

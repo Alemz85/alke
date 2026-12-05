@@ -901,6 +901,113 @@ def easy_aerobic_seconds(
     return total
 
 
+# ---------------------------------------------------------------------------
+# v6 — fitness-scaled Zone 2 band.
+#
+# Zone 2 is defined physiologically as the intensity just BELOW the first
+# ventilatory/lactate threshold (VT1/LT1). Where VT1 sits on the heart-rate
+# scale is not a constant fraction of max: it rises with training status.
+# Cross-sectional treadmill data (971 men, 301 women, clustered into three
+# training-status groups; "Differences in the ventilatory thresholds in treadmill
+# according to training status", PMC11829848) put VT1 at:
+#
+#     men    VO2max 45.0 → 74.6 %HRmax   54.0 → 78.6 %   64.0 → 80.8 %
+#     women  VO2max 34.8 → 77.9 %HRmax   45.0 → 81.0 %   54.4 → 82.9 %
+#
+# A FIXED 60–70 %HRR band therefore sits at or ABOVE VT1 for a low-fitness user
+# (who should be training below it) and well below VT1 for a trained one. The
+# band here anchors its TOP at the VT1 that the user's current VO2max implies and
+# keeps the configured width below it.
+#
+# Timescale: the shift tracks VO2max, which moves over weeks to months (about
+# half of a beginner's year-one gain lands by month 3; Scharhag-Rosenberger 2009)
+# and falls ~4–7 % within two weeks of stopping (Coyle 1984, Houmard 1992). The
+# faster "it feels easier after a week" effect is plasma-volume expansion, which
+# lowers HR at a given pace; HR-based zones absorb that by themselves, so it
+# needs no term here.
+#
+# Individual spread is large (SD of HR at VT1 ≈ 12–16 bpm within each group), so
+# this is a better CENTRAL estimate than a fixed band, not a measurement. A lab
+# or field VT1 test beats it; the fixed mode stays available for that case.
+# ---------------------------------------------------------------------------
+
+# [LITERATURE PRIOR] (VO2max ml/kg/min, VT1 as a fraction of HRmax) anchors,
+# from the cluster means quoted above.
+Z2_VT1_ANCHORS_MALE: tuple[tuple[float, float], ...] = (
+    (45.0, 0.746),
+    (54.0, 0.786),
+    (64.0, 0.808),
+)
+Z2_VT1_ANCHORS_FEMALE: tuple[tuple[float, float], ...] = (
+    (34.8, 0.779),
+    (45.0, 0.810),
+    (54.4, 0.829),
+)
+# [CHOSEN PRIOR] The study's lowest group is not sedentary (men averaged VO2max
+# 45). Below the lowest anchor the first segment's slope is extended, in the
+# direction the data already run, for at most this many ml/kg/min and then held.
+# Above the highest anchor the value is held: no extrapolation past the data.
+Z2_VT1_EXTRAPOLATE_ML = 10.0
+# Hard guards on the resulting band, as %HRR: the band top must leave room for
+# the Z3–Z5 steps above it (zone_bounds adds 0.10 and 0.20), and its bottom
+# must stay positive.
+Z2_BAND_TOP_FRAC_MAX = 0.80
+Z2_BAND_TOP_FRAC_MIN = 0.30
+
+
+def vt1_hrmax_frac(vo2max: float, sex: str | None) -> float:
+    """VT1 as a fraction of HRmax for a given VO2max, interpolated through the
+    training-status anchors (piecewise linear). `sex` other than 'male' /
+    'female' (including None) uses the mean of the two curves."""
+    s = (sex or "").lower()
+    if s == "male":
+        return _interp_vt1(vo2max, Z2_VT1_ANCHORS_MALE)
+    if s == "female":
+        return _interp_vt1(vo2max, Z2_VT1_ANCHORS_FEMALE)
+    return 0.5 * (
+        _interp_vt1(vo2max, Z2_VT1_ANCHORS_MALE) + _interp_vt1(vo2max, Z2_VT1_ANCHORS_FEMALE)
+    )
+
+
+def _interp_vt1(vo2max: float, anchors: tuple[tuple[float, float], ...]) -> float:
+    (x0, y0), (x1, y1) = anchors[0], anchors[1]
+    if vo2max <= x0:
+        slope = (y1 - y0) / (x1 - x0)
+        x = max(vo2max, x0 - Z2_VT1_EXTRAPOLATE_ML)
+        return y0 - slope * (x0 - x)
+    for (xa, ya), (xb, yb) in zip(anchors, anchors[1:]):
+        if vo2max <= xb:
+            return ya + (vo2max - xa) / (xb - xa) * (yb - ya)
+    return anchors[-1][1]
+
+
+def fitness_z2_band(
+    hr_max: float,
+    rhr: float,
+    vo2max: float | None,
+    sex: str | None,
+    width_frac: float = 0.10,
+) -> tuple[float, float] | None:
+    """(low, high) Zone 2 bounds as %HRR fractions — the same units as
+    `zone_bounds`' z2_low / z2_high — with the TOP at the VT1 heart rate implied
+    by `vo2max`, and the band `width_frac` of HRR wide below it.
+
+    Returns None when it cannot be estimated (no VO2max, or a degenerate HR
+    reserve), so the caller falls back to the configured fixed band rather than
+    guessing.
+    """
+    if vo2max is None or not math.isfinite(vo2max):
+        return None
+    hrr = float(hr_max) - float(rhr)
+    if hrr <= 0:
+        return None
+    vt1_bpm = vt1_hrmax_frac(float(vo2max), sex) * float(hr_max)
+    top = (vt1_bpm - float(rhr)) / hrr
+    top = max(Z2_BAND_TOP_FRAC_MIN, min(Z2_BAND_TOP_FRAC_MAX, top))
+    width = max(0.0, min(float(width_frac), top))
+    return (top - width, top)
+
+
 # ── ambulatory ambient channel (TODO.md §6 Part A) ──────────────────────────
 # The index must not depend on whether the user pressed "start workout". Daily
 # active energy is logging-invariant and already ingested, so the load that
@@ -1070,6 +1177,27 @@ def is_ambulatory_modality(workout_type: str | None) -> bool:
         return False
     t = workout_type.lower()
     return any(marker in t for marker in Z2_AMBULATORY_MARKERS)
+
+
+# The model's intensity-correct Zone 2 session (spec §1): ≥20 min in z2+z3.
+Z2_SESSION_MIN_SEC = 20 * 60
+
+
+def is_deliberate_z2_walk(time_in_zones: dict | None) -> bool:
+    """Whether a logged walk/hike is a deliberate Zone 2 SESSION (≥20 min in
+    z2+z3) rather than ambient movement. Such a walk leaves the ambient channel
+    and is scored by heart rate in the workout channel like any other aerobic
+    session (v6). Accepts the jsonb string keys or int keys, like
+    `z2_trimp_from_zones`. A walk with no zone data is never promoted."""
+    if not time_in_zones:
+        return False
+
+    def sec(zone: int) -> float:
+        if zone in time_in_zones:
+            return float(time_in_zones[zone] or 0.0)
+        return float(time_in_zones.get(f"z{zone}", 0.0) or 0.0)
+
+    return sec(2) + sec(3) >= Z2_SESSION_MIN_SEC
 
 
 def vo2max_to_score(v: float) -> float:

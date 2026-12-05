@@ -211,9 +211,26 @@ def fetch_active_injury_holds(sb: Client) -> dict:
     }
 
 
+# Written per day since migration 20261205120000 (the Zone 2 band each day's
+# workouts were classified with). Dropped from the write, rather than failing
+# the job, on a database where that migration has not been applied yet.
+ZONE2_BAND_COLUMNS = ("z2_band_low_frac", "z2_band_high_frac", "z2_band_source")
+
+
 def upsert_computed_zone2_fitness(sb: Client, rows: list[dict]) -> None:
-    for i in range(0, len(rows), WRITE_CHUNK):
-        sb.table("computed_zone2_fitness").upsert(rows[i : i + WRITE_CHUNK], on_conflict="date").execute()
+    def write(batch: list[dict]) -> None:
+        for i in range(0, len(batch), WRITE_CHUNK):
+            sb.table("computed_zone2_fitness").upsert(
+                batch[i : i + WRITE_CHUNK], on_conflict="date"
+            ).execute()
+
+    try:
+        write(rows)
+    except Exception as e:  # noqa: BLE001 — pre-migration DB must not fail the job
+        if not any(k in r for r in rows for k in ZONE2_BAND_COLUMNS):
+            raise
+        print(f"computed_zone2_fitness band columns unavailable ({e}); writing without them")
+        write([{k: v for k, v in r.items() if k not in ZONE2_BAND_COLUMNS} for r in rows])
 
 
 # Columns the insight_correlations table actually has — keep in lockstep with

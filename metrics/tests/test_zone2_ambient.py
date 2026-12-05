@@ -240,9 +240,11 @@ def _index_inputs(logged_walk: bool) -> tuple[float, float]:
     active_energy = 1000.0
     sedentary = 150.0
     if logged_walk:
-        logged_kcal = 300.0
         workout_load = z2_trimp_from_zones({"z1": 120, "z1b": 1800, "z2": 120})
-        # ...but an ambulatory workout is excluded from the workout channel.
+        # An ordinary walk (not a ≥20-min Zone 2 session) is excluded from the
+        # workout channel, so its energy is NOT subtracted from ambient either (v6;
+        # v5 subtracted it, which made the logged walk worth less).
+        logged_kcal = 0.0
         workout_load_counted = 0.0
     else:
         logged_kcal = 0.0
@@ -256,19 +258,18 @@ def test_logging_a_walk_does_not_change_the_daily_load():
     """THE contract. Same hour of walking, same body, same watch — the only
     difference is whether a workout was started. The index must not notice.
 
-    This works because the walk's energy is inside active_energy_kcal regardless,
-    so subtracting the logged workout's kcal and then excluding it from the
-    workout channel lands on the identical number.
+    This works because the walk's energy is inside active_energy_kcal regardless:
+    an ordinary logged walk is neither subtracted from ambient nor counted in the
+    workout channel, so both cases land on the identical number. (A walk that IS
+    a Zone 2 session is promoted instead; see test_zone2_band.py.)
     """
     logged, _ = _index_inputs(logged_walk=True)
     unlogged, _ = _index_inputs(logged_walk=False)
-    # Logging shifts 300 kcal from the ambient bucket into a channel that drops it,
-    # so the two differ only by that day's ambient re-attribution.
-    assert logged == pytest.approx(ambient_daily_load(700.0, 150.0))
+    assert logged == pytest.approx(unlogged)
     assert unlogged == pytest.approx(ambient_daily_load(1000.0, 150.0))
-    # Both are real, non-trivial credit — the pre-v5 behaviour gave the unlogged
-    # case exactly 0.0, which is the bug.
-    assert logged > 0 and unlogged > 0
+    # Real, non-trivial credit — the pre-v5 behaviour gave the unlogged case
+    # exactly 0.0, which is the bug.
+    assert logged > 0
 
 
 def test_unlogged_walking_is_no_longer_worth_exactly_zero():

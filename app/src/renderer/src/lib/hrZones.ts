@@ -2,6 +2,8 @@
 // and compute.py rhr_recent_for exactly, so the ranges shown in the app are
 // the ones the nightly job actually classifies with.
 
+import type { Zone2BandMode, Zone2Fitness } from '@shared/types'
+
 export interface ZoneRange {
   zone: 1 | 2 | 3 | 4 | 5
   /** Inclusive lower bpm (display-rounded). */
@@ -68,4 +70,33 @@ export function rhrRecent(restingByDate: Map<string, number>, todayKey: string):
     }
   }
   return 60
+}
+
+export interface Zone2BandFracs {
+  low: number
+  high: number
+  source: Zone2BandMode
+}
+
+/**
+ * The Zone 2 band to display: the one the nightly job stored on the most recent
+ * zone2 row (VO2max-scaled in 'fitness' mode), else the configured fractions.
+ * The renderer never re-derives the fitness band itself.
+ */
+export function zone2BandFracs(
+  rows: Pick<Zone2Fitness, 'date' | 'z2_band_low_frac' | 'z2_band_high_frac' | 'z2_band_source'>[],
+  configLow: number | null | undefined,
+  configHigh: number | null | undefined
+): Zone2BandFracs {
+  const latest = [...rows]
+    .filter((r) => r.z2_band_low_frac != null && r.z2_band_high_frac != null)
+    .sort((a, b) => (a.date < b.date ? 1 : -1))[0]
+  if (latest) {
+    return {
+      low: latest.z2_band_low_frac as number,
+      high: latest.z2_band_high_frac as number,
+      source: latest.z2_band_source ?? 'fixed'
+    }
+  }
+  return { low: configLow ?? 0.6, high: configHigh ?? 0.7, source: 'fixed' }
 }
