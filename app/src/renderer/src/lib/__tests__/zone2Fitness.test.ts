@@ -47,6 +47,9 @@ function row(overrides: Partial<Zone2Fitness>): Zone2Fitness {
     maintain_horizon_days: null,
     build_interval_days: null,
     expected_session_build: null,
+    z2_band_low_frac: null,
+    z2_band_high_frac: null,
+    z2_band_source: null,
     flags: [],
     computed_at: null,
     ...overrides

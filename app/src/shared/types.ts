@@ -155,6 +155,9 @@ export interface ComputedDaily {
   computed_at: string | null
 }
 
+export const ZONE2_BAND_MODES = ['fitness', 'fixed'] as const
+export type Zone2BandMode = (typeof ZONE2_BAND_MODES)[number]
+
 export const USER_SEXES = ['male', 'female', 'other'] as const
 export type UserSex = (typeof USER_SEXES)[number]
 
@@ -164,6 +167,10 @@ export interface UserConfig {
   swim_hr_offset: number | null
   zone2_low_frac: number | null
   zone2_high_frac: number | null
+  // 'fitness' (default): the nightly job moves the Zone 2 band with watch VO2max
+  // (metrics/models.py fitness_z2_band), keeping the low..high width. 'fixed':
+  // zone2_low_frac..zone2_high_frac as entered. Null on a pre-migration database.
+  zone2_band_mode: Zone2BandMode | null
   zone2_weekly_target_min: number
   sleep_goal_min: number
   bedtime_goal_min: number
@@ -191,6 +198,7 @@ export type UserConfigPatch = Partial<
     | 'swim_hr_offset'
     | 'zone2_low_frac'
     | 'zone2_high_frac'
+    | 'zone2_band_mode'
     | 'zone2_weekly_target_min'
     | 'sleep_goal_min'
     | 'bedtime_goal_min'
@@ -722,6 +730,12 @@ export interface Zone2Fitness {
   maintain_horizon_days: number | null // last day one session still holds the level
   build_interval_days: number | null // cadence where a session's build outpaces fast decay
   expected_session_build: number | null // per-session index increment used above (provenance)
+  // The Zone 2 band (%HRR fractions) this day's workouts were classified with,
+  // and whether it was VO2max-scaled ('fitness') or the configured one ('fixed').
+  // Null on rows written before migration 20261205120000.
+  z2_band_low_frac: number | null
+  z2_band_high_frac: number | null
+  z2_band_source: Zone2BandMode | null
   flags: Flag[]
   computed_at: string | null
 }

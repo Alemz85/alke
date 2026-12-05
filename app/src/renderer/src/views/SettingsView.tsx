@@ -2,7 +2,13 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, X } from 'lucide-react'
 import { dateKeyInTimeZone } from '@shared/localDate'
-import { USER_SEXES, type UserConfig, type UserConfigPatch, type UserSex } from '@shared/types'
+import {
+  USER_SEXES,
+  type UserConfig,
+  type UserConfigPatch,
+  type UserSex,
+  type Zone2BandMode
+} from '@shared/types'
 import { isQueuedWriteReceipt } from '../lib/optimisticEntities'
 import { TabHeader } from './TabHeader'
 import './SettingsView.css'
@@ -26,6 +32,7 @@ interface Draft {
   swim_hr_offset: string
   zone2_low_pct: string
   zone2_high_pct: string
+  zone2_band_mode: Zone2BandMode
   zone2_weekly_target_min: string
   sleep_goal_hours: string
   bedtime_goal: string
@@ -74,6 +81,7 @@ function toDraft(cfg: UserConfig): Draft {
     swim_hr_offset: numOrEmpty(cfg.swim_hr_offset),
     zone2_low_pct: fracToPct(cfg.zone2_low_frac),
     zone2_high_pct: fracToPct(cfg.zone2_high_frac),
+    zone2_band_mode: cfg.zone2_band_mode ?? 'fitness',
     zone2_weekly_target_min: String(cfg.zone2_weekly_target_min ?? ''),
     sleep_goal_hours: String((cfg.sleep_goal_min ?? 480) / 60),
     bedtime_goal: minutesToClock(cfg.bedtime_goal_min ?? 0),
@@ -258,6 +266,10 @@ export function SettingsView(): ReactElement {
       const frac = highPct == null ? null : Math.round((highPct / 100) * 10000) / 10000
       if (frac !== loaded.zone2_high_frac) p.zone2_high_frac = frac
     }
+
+    // Only written once the column exists (a pre-migration database reads null).
+    if (loaded.zone2_band_mode != null && draft.zone2_band_mode !== loaded.zone2_band_mode)
+      p.zone2_band_mode = draft.zone2_band_mode
 
     const target = parseNumOrNull(draft.zone2_weekly_target_min)
     if (typeof target === 'number' && target !== loaded.zone2_weekly_target_min)
@@ -465,6 +477,27 @@ export function SettingsView(): ReactElement {
               {errors.swim_hr_offset && (
                 <p className="settings-field-error">{errors.swim_hr_offset}</p>
               )}
+            </div>
+
+            <div className="settings-field">
+              <label className="settings-label" htmlFor="zone2_band_mode">
+                Zone 2 band
+              </label>
+              <select
+                id="zone2_band_mode"
+                className="text-input settings-input--select"
+                value={draft.zone2_band_mode}
+                onChange={(e) => update('zone2_band_mode', e.target.value as Zone2BandMode)}
+                disabled={loaded?.zone2_band_mode == null}
+              >
+                <option value="fitness">Scaled to fitness</option>
+                <option value="fixed">Fixed</option>
+              </select>
+              <p className="settings-help">
+                {draft.zone2_band_mode === 'fitness'
+                  ? 'The top of Zone 2 follows the first ventilatory threshold your latest VO2max implies, and moves up as you get fitter. The bounds below set its width. Pick Fixed if you know your threshold from a test.'
+                  : 'Zone 2 is the fixed band below, as a share of heart-rate reserve.'}
+              </p>
             </div>
 
             <div className="settings-field-pair">

@@ -56,8 +56,10 @@ import {
   type WorkoutGeo,
   type WorkoutManualInputsPatch,
   type WorkoutHrSample,
+  type Zone2BandMode,
   type Zone2Fitness,
-  USER_SEXES
+  USER_SEXES,
+  ZONE2_BAND_MODES
 } from '@shared/types'
 
 let client: SupabaseClient | null = null
@@ -158,7 +160,9 @@ const ZONE2_FITNESS_NUMERIC_KEYS: (keyof Zone2Fitness)[] = [
   'warn_after_days',
   'maintain_horizon_days',
   'build_interval_days',
-  'expected_session_build'
+  'expected_session_build',
+  'z2_band_low_frac',
+  'z2_band_high_frac'
 ]
 
 const USER_CONFIG_NUMERIC_KEYS: (keyof UserConfig)[] = [
@@ -180,6 +184,7 @@ const USER_CONFIG_EDITABLE_KEYS: (keyof UserConfigPatch)[] = [
   'swim_hr_offset',
   'zone2_low_frac',
   'zone2_high_frac',
+  'zone2_band_mode',
   'zone2_weekly_target_min',
   'sleep_goal_min',
   'bedtime_goal_min',
@@ -285,11 +290,17 @@ const DAILY_METRIC_COLUMNS =
 const COMPUTED_DAILY_COLUMNS =
   'date, trimp_total, ctl, atl, tsb, acwr, rhr_baseline_60d, rhr_dev, hrv_baseline_60d, hrv_dev, flags, computed_at'
 
-const ZONE2_FITNESS_COLUMNS =
+const ZONE2_FITNESS_BASE_COLUMNS =
   'date, durable_base, durable_band_lo, durable_band_hi, sharpness, vo2max_anchor_score, days_since_vo2max, durable_load, sharp_load, base_accum_b, tau_slow_days, floor_score, confidence, evidence_state, contributing, stage, maintenance_met, warn_after_days, maintain_horizon_days, build_interval_days, expected_session_build, flags, computed_at'
 
-const USER_CONFIG_COLUMNS =
+// Migration 20261205120000; optional so an older database still loads (see
+// withOptionalColumns).
+const ZONE2_FITNESS_COLUMNS = `${ZONE2_FITNESS_BASE_COLUMNS}, z2_band_low_frac, z2_band_high_frac, z2_band_source`
+
+const USER_CONFIG_BASE_COLUMNS =
   'id, hr_max, swim_hr_offset, zone2_low_frac, zone2_high_frac, zone2_weekly_target_min, sleep_goal_min, bedtime_goal_min, weekly_min_sessions, timezone, about_me, sex, birthdate, height_cm, protein_target_g'
+
+const USER_CONFIG_COLUMNS = `${USER_CONFIG_BASE_COLUMNS}, zone2_band_mode`
 
 const SWIM_SET_COLUMNS =
   'workout_id, set_index, start_offset_s, duration_s, distance_m, strokes, rest_after_s'
@@ -550,32 +561,45 @@ export async function getZone2Fitness(fromDate: string, toDate: string): Promise
 
   const supabase = getClient()
 
-  const { data, error } = await supabase
-    .from('computed_zone2_fitness')
-    .select(ZONE2_FITNESS_COLUMNS)
-    .gte('date', fromDate)
-    .lte('date', toDate)
-    .order('date', { ascending: true })
+  const { data, error } = await withOptionalColumns<Zone2Fitness[]>(
+    'computed_zone2_fitness.z2_band',
+    ZONE2_FITNESS_COLUMNS,
+    ZONE2_FITNESS_BASE_COLUMNS,
+    (columns) =>
+      supabase
+        .from('computed_zone2_fitness')
+        .select(columns)
+        .gte('date', fromDate)
+        .lte('date', toDate)
+        .order('date', { ascending: true })
+  )
 
   if (error) throw new Error(`getZone2Fitness: ${error.message}`)
 
-  return (data ?? []).map((row) =>
-    normalizeNumeric(row as Zone2Fitness, ZONE2_FITNESS_NUMERIC_KEYS)
-  )
+  return (data ?? []).map((row) => {
+    const normalized = normalizeNumeric(row, ZONE2_FITNESS_NUMERIC_KEYS)
+    normalized.z2_band_low_frac = normalized.z2_band_low_frac ?? null
+    normalized.z2_band_high_frac = normalized.z2_band_high_frac ?? null
+    normalized.z2_band_source = normalized.z2_band_source ?? null
+    return normalized
+  })
 }
 
 export async function getUserConfig(): Promise<UserConfig> {
   const supabase = getClient()
 
-  const { data, error } = await supabase
-    .from('user_config')
-    .select(USER_CONFIG_COLUMNS)
-    .eq('id', 1)
-    .single()
+  const { data, error } = await withOptionalColumns<UserConfig>(
+    'user_config.zone2_band_mode',
+    USER_CONFIG_COLUMNS,
+    USER_CONFIG_BASE_COLUMNS,
+    (columns) => supabase.from('user_config').select(columns).eq('id', 1).single()
+  )
 
-  if (error) throw new Error(`getUserConfig: ${error.message}`)
+  if (error || !data) throw new Error(`getUserConfig: ${error?.message ?? 'no row'}`)
 
-  return normalizeNumeric(data as UserConfig, USER_CONFIG_NUMERIC_KEYS)
+  const config = normalizeNumeric(data, USER_CONFIG_NUMERIC_KEYS)
+  config.zone2_band_mode = config.zone2_band_mode ?? null
+  return config
 }
 
 async function currentUserDateKey(): Promise<string> {
@@ -680,6 +704,13 @@ export async function updateUserConfig(patch: UserConfigPatch): Promise<UserConf
     }
   }
 
+  if ('zone2_band_mode' in update) {
+    const mode = update.zone2_band_mode
+    if (!ZONE2_BAND_MODES.includes(mode as Zone2BandMode)) {
+      throw new Error(`updateUserConfig: zone2_band_mode must be one of ${ZONE2_BAND_MODES.join(', ')}`)
+    }
+  }
+
   if ('sex' in update) {
     const sex = update.sex
     if (sex !== null && !USER_SEXES.includes(sex as UserSex)) {
@@ -704,16 +735,12 @@ export async function updateUserConfig(patch: UserConfigPatch): Promise<UserConf
     return getUserConfig()
   }
 
-  const { data, error } = await supabase
-    .from('user_config')
-    .update(update)
-    .eq('id', 1)
-    .select(USER_CONFIG_COLUMNS)
-    .single()
+  const { error } = await supabase.from('user_config').update(update).eq('id', 1)
 
   if (error) throw new Error(`updateUserConfig: ${error.message}`)
 
-  return normalizeNumeric(data as UserConfig, USER_CONFIG_NUMERIC_KEYS)
+  // Re-read through getUserConfig so the optional-column fallback applies here too.
+  return getUserConfig()
 }
 
 export async function getTodayFlags(): Promise<Flag[]> {

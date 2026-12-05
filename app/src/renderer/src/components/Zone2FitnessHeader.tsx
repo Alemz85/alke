@@ -22,7 +22,7 @@ import {
 import { cardioModalityOf } from '../lib/cardioModality'
 import { formatWorkoutDuration } from '../lib/calendarDayLabel'
 import { formatPerMonth, formatTrendPct } from '../lib/format'
-import { rhrRecent, zoneRanges } from '../lib/hrZones'
+import { rhrRecent, zone2BandFracs, zoneRanges } from '../lib/hrZones'
 import { isCardioType, monthSummary, yearSummary } from '../lib/periodSummary'
 import type { SummaryItem } from '../lib/periodSummary'
 import {
@@ -599,6 +599,8 @@ export function Zone2HrZonesCard({ timezone }: Props): ReactElement {
     return `${from.year}-${pad(from.month)}-${pad(from.day)}`
   }, [today])
   const restingQuery = useDailyMetricsRange(rhrWindow, ymdKey(today))
+  const bandWindow = useMemo(() => ymdKey(addDays(today, -14)), [today])
+  const bandRowsQuery = useZone2FitnessRange(bandWindow, ymdKey(today))
 
   const hrZones = useMemo(() => {
     const hrMax = configQuery.data?.hr_max
@@ -608,17 +610,18 @@ export function Zone2HrZonesCard({ timezone }: Props): ReactElement {
       if (d.resting_hr != null) restingByDate.set(d.date, d.resting_hr)
     }
     const rhr = rhrRecent(restingByDate, ymdKey(today))
+    const band = zone2BandFracs(
+      bandRowsQuery.data ?? [],
+      configQuery.data?.zone2_low_frac,
+      configQuery.data?.zone2_high_frac
+    )
     return {
       hrMax,
       rhr: Math.round(rhr),
-      ranges: zoneRanges(
-        hrMax,
-        rhr,
-        configQuery.data?.zone2_low_frac ?? 0.6,
-        configQuery.data?.zone2_high_frac ?? 0.7
-      )
+      bandSource: band.source,
+      ranges: zoneRanges(hrMax, rhr, band.low, band.high)
     }
-  }, [configQuery.data, restingQuery.data, today])
+  }, [configQuery.data, restingQuery.data, bandRowsQuery.data, today])
 
   if (!hrZones) {
     return (
@@ -698,7 +701,11 @@ export function Zone2HrZonesCard({ timezone }: Props): ReactElement {
 
       <p className="z2hr-caption">
         Karvonen zones from max HR {hrZones.hrMax} and your 7-day resting median {hrZones.rhr} — the
-        same math the nightly job classifies with. Swim readings are counted ~
+        same math the nightly job classifies with.{' '}
+        {hrZones.bandSource === 'fitness'
+          ? 'Zone 2 is scaled to your current fitness: its top sits at the first ventilatory threshold your latest VO2max implies, so it moves up as you get fitter.'
+          : 'Zone 2 uses the fixed band from Settings.'}{' '}
+        Swim readings are counted ~
         {Math.abs(configQuery.data?.swim_hr_offset ?? -10)} bpm higher (the wrist reads low in
         water).
       </p>
