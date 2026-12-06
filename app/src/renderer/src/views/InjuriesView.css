@@ -26,8 +26,8 @@
 /* ── card list ───────────────────────────────────────────────────────────── */
 /* Compact grid, same family as .gym-tpl-grid: cards size to content in a
    responsive grid instead of stacking as full-width slabs. Injury cards run
-   a bit wider than template cards (260 vs 220) because they carry more —
-   stat row, flare caption, three quick actions. */
+   a bit wider than template cards (260 vs 220) to fit three quick actions on
+   one row. */
 .injury-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -38,12 +38,9 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  /* min-height (not fixed): uniform-looking cards without clipping the
-     action row when name/badges/stats run taller than the nominal card —
-     see .gym-tpl-card, whose min-height (224px) this deliberately exceeds
-     since a preview card here carries a stat row + actions on top of the
-     header. */
-  min-height: 264px;
+  /* The preview is compact (name, status chips, actions); the stats live in
+     the full view. min-height keeps a row of cards even when one name wraps. */
+  min-height: 168px;
   background: var(--color-surface-elevated);
   border-radius: var(--radius-lg);
   padding: var(--space-lg) var(--space-lg) var(--space-md);
@@ -226,12 +223,6 @@
   color: var(--color-text-tertiary);
 }
 
-.injury-since {
-  font-family: var(--font-body);
-  font-size: var(--type-caption-size);
-  color: var(--color-text-tertiary);
-  letter-spacing: var(--type-caption-letter-spacing);
-}
 
 .injury-plan-access-row {
   display: flex;
@@ -306,15 +297,6 @@
   }
 }
 
-/* Preview card only: the grid cell (~260px) is narrower than the viewport
-   breakpoint above can see, so this collapses on the card's own width, not
-   the window's — always 2-up rather than cramming 4 display-weight numbers
-   into a ~260px card regardless of how wide the window is. */
-.injury-card .injury-stat-row {
-  grid-template-columns: repeat(2, 1fr);
-  gap: var(--space-sm) var(--space-md);
-  margin-top: var(--space-md);
-}
 
 .injury-stat {
   display: flex;
@@ -341,13 +323,7 @@
 /* Preview card only: same StatCell component as the full view's larger
    stat row, sized down so four stats fit a compact 2x2 without dominating
    the card. */
-.injury-card .injury-stat-value {
-  font-size: var(--type-body-md-size);
-}
 
-.injury-card .injury-trend {
-  font-size: var(--type-body-sm-size);
-}
 
 /* Pain-number tint (stat row, log feed, adherence table): 0–3 stays plain
    text, 4–6 reads as caution, 7–10 as concern. The digit is always present;
@@ -527,13 +503,6 @@
   color: var(--color-sessions-text);
 }
 
-.injury-flare-caption {
-  margin: var(--space-xs) 0 0;
-  font-family: var(--font-body);
-  font-size: var(--type-caption-size);
-  letter-spacing: var(--type-caption-letter-spacing);
-  color: var(--color-text-tertiary);
-}
 
 /* ── buttons ─────────────────────────────────────────────────────────────── */
 .injury-btn {

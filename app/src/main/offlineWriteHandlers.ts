@@ -3,10 +3,12 @@ import type {
   GymBodyPart,
   GymSessionPatch,
   GymTemplatePatch,
+  HabitPatch,
   Injury,
   NewGoal,
   NewGymSession,
   NewGymTemplate,
+  NewHabit,
   NewInjuryLog,
   UserConfigPatch
 } from '@shared/types'
@@ -20,6 +22,9 @@ export type OfflineWriteType =
   | 'updateInjuryPlanStart'
   | 'updateInjuryStartedAt'
   | 'setPlanItemCheck'
+  | 'addHabit'
+  | 'updateHabit'
+  | 'deleteHabit'
   | 'addGymTemplate'
   | 'updateGymTemplate'
   | 'deleteGymTemplate'
@@ -45,6 +50,9 @@ export interface OfflineWriteDatabase {
   updateInjuryPlanStart(injuryId: string, planStartedAt: string): Promise<unknown>
   updateInjuryStartedAt(injuryId: string, startedAt: string): Promise<unknown>
   setPlanItemCheck(itemId: string, doneDate: string, done: boolean): Promise<unknown>
+  addHabit(habit: NewHabit, mutationId: string): Promise<unknown>
+  updateHabit(id: string, patch: HabitPatch): Promise<unknown>
+  deleteHabit(id: string): Promise<unknown>
   addGymTemplate(template: NewGymTemplate, mutationId: string): Promise<unknown>
   updateGymTemplate(id: string, patch: GymTemplatePatch): Promise<unknown>
   deleteGymTemplate(id: string): Promise<unknown>
@@ -90,6 +98,12 @@ export async function executeOfflineWrite(
       return db.updateInjuryStartedAt(first as string, second as string)
     case 'setPlanItemCheck':
       return db.setPlanItemCheck(first as string, second as string, third as boolean)
+    case 'addHabit':
+      return db.addHabit(first as NewHabit, operation.id)
+    case 'updateHabit':
+      return db.updateHabit(first as string, second as HabitPatch)
+    case 'deleteHabit':
+      return db.deleteHabit(first as string)
     case 'addGymTemplate':
       return db.addGymTemplate(first as NewGymTemplate, operation.id)
     case 'updateGymTemplate':

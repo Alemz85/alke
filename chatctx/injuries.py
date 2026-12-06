@@ -21,7 +21,11 @@ Subcommands:
   plan-add   <injury_id> --name ... [opts] create a recovery plan item, prints its id
   plan-update <item_id> [options]          patch a recovery plan item (only given fields)
   plan-remove <item_id>                    hard-delete a recovery plan item (cascades checks)
-  check      <item_id> [--date ..]         mark a plan item done for a day (source=chat)
+  check      <item_id> [--date ..]         mark a plan item done for a day (source=chat; default today)
+  uncheck    <item_id> [--date ..]         remove that day's check (default today)
+  habits                                   list standalone habits (no injury) with this week's days
+  habit-add  --name .. --target 1-7 [--note] create a standalone habit, prints its id
+  habit-update <item_id> [options]         patch a standalone habit (name, target, note, active)
 """
 
 from __future__ import annotations
@@ -191,14 +195,22 @@ def cmd_list(_args) -> None:
     })
     if not rows:
         print("_no injuries logged_")
-        return
-    print("| id | name | area | status | severity | started | plan start | current plan week |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
-    for r in rows:
-        plan_week = current_plan_week(r.get("plan_started_at"), today)
-        print(f"| {r['id']} | {r.get('name') or ''} | {r.get('body_area') or ''} | "
-              f"{r.get('status') or ''} | {r.get('severity') or ''} | {r.get('started_at') or ''} | "
-              f"{r.get('plan_started_at') or ''} | {'' if plan_week is None else plan_week} |")
+    else:
+        print("| id | name | area | status | severity | started | plan start | current plan week |")
+        print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+        for r in rows:
+            plan_week = current_plan_week(r.get("plan_started_at"), today)
+            print(f"| {r['id']} | {r.get('name') or ''} | {r.get('body_area') or ''} | "
+                  f"{r.get('status') or ''} | {r.get('severity') or ''} | {r.get('started_at') or ''} | "
+                  f"{r.get('plan_started_at') or ''} | {'' if plan_week is None else plan_week} |")
+    # Standalone habits share this tab in the app; point at them so a broad
+    # read of the user's frame does not miss them.
+    habits = _request("GET", "recovery_plan_items", params={
+        "injury_id": "is.null", "active": "is.true", "select": "name", "order": "created_at",
+    })
+    if habits:
+        names = ", ".join(h.get("name") or "" for h in habits)
+        print(f"\nActive standalone habits ({len(habits)}): {names} · details: `injuries.py habits`")
 
 
 def cmd_add(args) -> None:
@@ -1083,9 +1095,10 @@ def cmd_plan_remove(args) -> None:
 
 
 def cmd_check(args) -> None:
-    body = {"item_id": args.item_id, "source": "chat"}
-    if args.date is not None:
-        body["done_date"] = args.date
+    # The user's local date, not the database's UTC current_date: a habit done
+    # just after local midnight belongs to the new day.
+    body = {"item_id": args.item_id, "source": "chat",
+            "done_date": args.date if args.date is not None else user_today()}
     rows = _request("POST", "plan_item_checks", body=body,
                      prefer="return=representation,resolution=ignore-duplicates",
                      on_conflict="item_id,done_date")
@@ -1093,6 +1106,117 @@ def cmd_check(args) -> None:
         print(f"checked item {args.item_id}")
     else:
         print(f"already checked item {args.item_id}")
+
+
+def cmd_uncheck(args) -> None:
+    done_date = args.date if args.date is not None else user_today()
+    rows = _request("DELETE", "plan_item_checks", params={
+        "item_id": f"eq.{args.item_id}", "done_date": f"eq.{done_date}",
+    }, prefer="return=representation")
+    if rows:
+        print(f"unchecked item {args.item_id} on {done_date}")
+    else:
+        print(f"item {args.item_id} was not checked on {done_date}")
+
+
+# ── standalone habits ─────────────────────────────────────────────────────────
+# A habit with no injury is a recovery_plan_items row with injury_id null and
+# kind 'habit' (migration 20261206120000): a daily mobility routine, stretching.
+# The app shows them in the Body care tab's Habits section; `check`/`uncheck`
+# work on them exactly as on plan items.
+
+HABIT_TARGET_HELP = "days a week, 1-7"
+
+
+def parse_habit_target(value) -> int:
+    try:
+        target = int(value)
+    except (TypeError, ValueError):
+        sys.exit(f"--target must be a whole number ({HABIT_TARGET_HELP})")
+    if not 1 <= target <= 7:
+        sys.exit(f"--target must be {HABIT_TARGET_HELP}")
+    return target
+
+
+def week_bounds(today: str) -> tuple[str, str]:
+    """Monday..Sunday of the week containing `today` (the app's week)."""
+    day = datetime.date.fromisoformat(today[:10])
+    monday = day - datetime.timedelta(days=day.weekday())
+    return monday.isoformat(), (monday + datetime.timedelta(days=6)).isoformat()
+
+
+def cmd_habits(_args) -> None:
+    rows = _request("GET", "recovery_plan_items", params={
+        "injury_id": "is.null",
+        "select": "id,name,weekly_target,note,active",
+        "order": "active.desc,created_at",
+    })
+    if not rows:
+        print("_no standalone habits_")
+        return
+    today = user_today()
+    monday, sunday = week_bounds(today)
+    ids = ",".join(r["id"] for r in rows)
+    checks = _request("GET", "plan_item_checks", params={
+        "item_id": f"in.({ids})",
+        "done_date": f"gte.{monday}",
+        "select": "item_id,done_date",
+    })
+    days_by_item: dict[str, list[str]] = {}
+    for check in checks:
+        if check["done_date"][:10] <= sunday:
+            days_by_item.setdefault(check["item_id"], []).append(check["done_date"][:10])
+    print(f"Today {today} · week {monday} to {sunday}")
+    print("| id | name | this week | target/wk | done today | days this week | note | active |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    for r in rows:
+        days = sorted(days_by_item.get(r["id"], []))
+        weekdays = ", ".join(datetime.date.fromisoformat(d).strftime("%a") for d in days)
+        note = (r.get("note") or "").replace("|", "\\|").replace("\n", " ")
+        print(f"| {r['id']} | {r.get('name') or ''} | {len(days)} | {r.get('weekly_target') or ''} | "
+              f"{'yes' if today in days else 'no'} | {weekdays} | {note} | {r.get('active')} |")
+
+
+def cmd_habit_add(args) -> None:
+    name = (args.name or "").strip()
+    if not name:
+        sys.exit("--name is required")
+    existing = _request("GET", "recovery_plan_items", params={
+        "injury_id": "is.null", "select": "id,name,active",
+    })
+    for row in existing:
+        if (row.get("name") or "").strip().lower() == name.lower():
+            state = "active" if row.get("active") else "archived"
+            sys.exit(f"a habit named {row['name']!r} already exists ({state}): {row['id']}")
+    body = {"injury_id": None, "kind": "habit", "name": name,
+            "weekly_target": parse_habit_target(args.target)}
+    if args.note is not None:
+        body["note"] = args.note
+    rows = _request("POST", "recovery_plan_items", body=body, prefer="return=representation")
+    print(f"created habit {rows[0]['id']}")
+
+
+def cmd_habit_update(args) -> None:
+    body: dict = {"updated_at": "now()"}
+    if args.name is not None:
+        if not args.name.strip():
+            sys.exit("--name cannot be empty")
+        body["name"] = args.name.strip()
+    if args.target is not None:
+        body["weekly_target"] = parse_habit_target(args.target)
+    if args.note is not None:
+        body["note"] = None if args.note.strip().lower() == "none" else args.note
+    if args.active is not None:
+        body["active"] = args.active == "true"
+    if len(body) == 1:
+        sys.exit("nothing to update: pass --name, --target, --note or --active")
+    # injury_id=is.null keeps this verb from touching an injury's plan item.
+    rows = _request("PATCH", "recovery_plan_items",
+                    params={"id": f"eq.{args.id}", "injury_id": "is.null"},
+                    body=body, prefer="return=representation")
+    if not rows:
+        sys.exit(f"no standalone habit with id {args.id} (an injury's plan item? use plan-update)")
+    print(f"updated habit {args.id}")
 
 
 def main() -> None:
@@ -1244,6 +1368,27 @@ def main() -> None:
     p_check.add_argument("item_id")
     p_check.add_argument("--date", help="YYYY-MM-DD (defaults to today)")
     p_check.set_defaults(func=cmd_check)
+
+    p_uncheck = sub.add_parser("uncheck", help="Remove a day's check from a plan item or habit")
+    p_uncheck.add_argument("item_id")
+    p_uncheck.add_argument("--date", help="YYYY-MM-DD (defaults to today)")
+    p_uncheck.set_defaults(func=cmd_uncheck)
+
+    sub.add_parser("habits", help="List standalone habits with this week's days").set_defaults(func=cmd_habits)
+
+    p_habit_add = sub.add_parser("habit-add", help="Create a standalone habit (no injury)")
+    p_habit_add.add_argument("--name", required=True)
+    p_habit_add.add_argument("--target", required=True, help=HABIT_TARGET_HELP)
+    p_habit_add.add_argument("--note", help="cue, dose or a link to the routine")
+    p_habit_add.set_defaults(func=cmd_habit_add)
+
+    p_habit_upd = sub.add_parser("habit-update", help="Update a standalone habit")
+    p_habit_upd.add_argument("id")
+    p_habit_upd.add_argument("--name")
+    p_habit_upd.add_argument("--target", help=HABIT_TARGET_HELP)
+    p_habit_upd.add_argument("--note", help="new note, or 'none' to clear it")
+    p_habit_upd.add_argument("--active", choices=["true", "false"], help="false archives it")
+    p_habit_upd.set_defaults(func=cmd_habit_update)
 
     args = parser.parse_args()
     args.func(args)

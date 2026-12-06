@@ -45,6 +45,11 @@ const api: HealthApi = {
     ipcRenderer.invoke(IPC_CHANNELS.getInjuryPlanChecks, injuryId, fromDate),
   setPlanItemCheck: (itemId, doneDate, done) =>
     ipcRenderer.invoke(IPC_CHANNELS.setPlanItemCheck, itemId, doneDate, done),
+  getHabits: () => ipcRenderer.invoke(IPC_CHANNELS.getHabits),
+  getHabitChecks: (fromDate) => ipcRenderer.invoke(IPC_CHANNELS.getHabitChecks, fromDate),
+  addHabit: (habit) => ipcRenderer.invoke(IPC_CHANNELS.addHabit, habit),
+  updateHabit: (id, patch) => ipcRenderer.invoke(IPC_CHANNELS.updateHabit, id, patch),
+  deleteHabit: (id) => ipcRenderer.invoke(IPC_CHANNELS.deleteHabit, id),
   getExercises: () => ipcRenderer.invoke(IPC_CHANNELS.getExercises),
   addExercise: (name, bodyPart) => ipcRenderer.invoke(IPC_CHANNELS.addExercise, name, bodyPart),
   getGymTemplates: () => ipcRenderer.invoke(IPC_CHANNELS.getGymTemplates),

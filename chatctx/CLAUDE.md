@@ -16,6 +16,7 @@ The facts about the user live in the database — read them there rather than re
 
 - **Goals** → `goals.py list` (formal goal cards: aims, status, progress metrics).
 - **Injuries & training constraints** → `injuries.py list` (each injury's summary states what it is and what it excludes; recovery plans state the current approach).
+- **Habits the user tracks** (routines with no injury, like a morning mobility video) → `injuries.py habits`.
 - **Training parameters** → `user_config` (HR zones, weekly targets, timezone).
 - **Actual training** → `workouts` and the computed tables; what they do is in the data, not in this file.
 - **What the last conversation left open** → `session.py read`, via the `handoff` skill. The tables above hold facts; that one holds the thread. Read it when the message reaches backwards ("where did we get to", "you said last time") or before a broad assessment, and write one at the end of a session that leaves something unresolved.

@@ -1,0 +1,344 @@
+/* ── Body care › Habits ──────────────────────────────────────────────────────
+   Habit cards sit in the same grid family as the injury cards below them
+   (same surface, radius and padding), but carry their own body: a weekly
+   count, a caption and a Monday-to-Sunday row of day toggles. */
+
+.habits {
+  margin-bottom: var(--space-xl);
+}
+
+.habits-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+
+.habits-head .injury-section-head {
+  margin: 0;
+}
+
+.habits-head-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.habits-head-tools .injury-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+}
+
+.habit-week-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+}
+
+.habit-week-label {
+  min-width: 128px;
+  height: 32px;
+  padding: 0 var(--space-sm);
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-body);
+  font-size: var(--type-caption-size);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.habit-week-label:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.habit-week-label:disabled {
+  cursor: default;
+}
+
+.habit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--space-md);
+}
+
+.habit-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 220px;
+  background: var(--color-surface-elevated);
+  border-radius: var(--radius-lg);
+  padding: var(--space-lg) var(--space-lg) var(--space-md);
+}
+
+.habit-card--empty {
+  justify-content: center;
+  min-height: 0;
+  background: transparent;
+  border: 1px dashed var(--color-hairline);
+}
+
+.habit-empty-text {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: var(--type-body-sm-size);
+  color: var(--color-text-tertiary);
+  max-width: 44ch;
+}
+
+.habit-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.habit-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--type-heading-sm-size);
+  font-weight: var(--type-heading-sm-weight);
+  line-height: var(--type-heading-sm-line-height);
+  letter-spacing: var(--type-heading-sm-letter-spacing);
+  color: var(--color-text);
+}
+
+/* Quiet until the card is hovered or a tool has focus, like the injury
+   cards' reorder handle. */
+.habit-card-tools {
+  display: inline-flex;
+  gap: var(--space-xxs);
+  opacity: 0.35;
+  transition: opacity var(--motion-hover);
+}
+
+.habit-card:hover .habit-card-tools,
+.habit-card-tools:focus-within {
+  opacity: 1;
+}
+
+.habit-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background var(--motion-hover), color var(--motion-hover);
+}
+
+.habit-icon-btn:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.habit-icon-btn:disabled {
+  color: var(--color-text-disabled);
+  cursor: default;
+}
+
+.habit-icon-btn:focus-visible,
+.habit-week-label:focus-visible,
+.habit-day:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.habit-note {
+  margin: var(--space-xxs) 0 0;
+  font-family: var(--font-body);
+  font-size: var(--type-caption-size);
+  color: var(--color-text-tertiary);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-xs);
+}
+
+.habit-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-text-secondary);
+  text-decoration: none;
+}
+
+.habit-link:hover {
+  color: var(--color-text);
+  text-decoration: underline;
+}
+
+.habit-figure {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  margin-top: var(--space-md);
+}
+
+.habit-count {
+  font-family: var(--font-display);
+  font-size: var(--type-heading-lg-size);
+  font-weight: var(--type-heading-lg-weight);
+  line-height: 1;
+  color: var(--color-text);
+}
+
+/* Target reached: the aerobic (healthy) accent, always with the digit. */
+.habit-count--reached {
+  color: var(--color-aerobic-text);
+}
+
+.habit-count-of {
+  font-family: var(--font-body);
+  font-size: var(--type-body-sm-size);
+  color: var(--color-text-secondary);
+}
+
+.habit-caption {
+  margin: var(--space-xxs) 0 0;
+  font-family: var(--font-body);
+  font-size: var(--type-caption-size);
+  color: var(--color-text-tertiary);
+}
+
+.habit-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: var(--space-xxs);
+  margin-top: auto;
+  padding-top: var(--space-md);
+}
+
+.habit-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-xxs);
+  padding: var(--space-xxs) 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font-family: var(--font-body);
+  cursor: pointer;
+}
+
+.habit-day:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.habit-day-name {
+  font-size: var(--type-caption-size);
+}
+
+.habit-day-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-full);
+  transition: background var(--motion-hover), border-color var(--motion-hover);
+}
+
+.habit-day:hover:not(:disabled) .habit-day-mark {
+  background: var(--color-surface-hover);
+}
+
+.habit-day--today .habit-day-name {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.habit-day--today .habit-day-mark {
+  border-color: var(--color-text-secondary);
+}
+
+.habit-day--done .habit-day-mark,
+.habit-day--done:hover:not(:disabled) .habit-day-mark {
+  background: var(--color-aerobic);
+  border-color: var(--color-aerobic);
+  color: var(--color-text-on-accent);
+}
+
+/* ── add / edit form (takes the card's place in the grid) ─────────────── */
+.habit-form {
+  gap: var(--space-sm);
+  min-height: 0;
+}
+
+.habit-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+}
+
+.habit-field-label {
+  font-family: var(--font-body);
+  font-size: var(--type-caption-size);
+  color: var(--color-text-tertiary);
+}
+
+.habit-target-buttons {
+  display: flex;
+  gap: var(--space-xxs);
+}
+
+.habit-form-error {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: var(--type-caption-size);
+  color: var(--color-flag-text);
+}
+
+/* ── archived habits (History) ─────────────────────────────────────────── */
+.habit-archived-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.habit-archived-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-md);
+  padding: var(--space-sm) 0;
+  border-bottom: 1px solid var(--color-divider-soft);
+}
+
+.habit-archived-name {
+  font-family: var(--font-body);
+  font-size: var(--type-body-md-size);
+  color: var(--color-text);
+}
+
+.habit-archived-meta {
+  font-family: var(--font-body);
+  font-size: var(--type-caption-size);
+  color: var(--color-text-tertiary);
+}
+
+.habit-archived-actions {
+  display: inline-flex;
+  gap: var(--space-xs);
+  margin-left: auto;
+}
+
+.habit-btn--danger {
+  color: var(--color-flag-text);
+}

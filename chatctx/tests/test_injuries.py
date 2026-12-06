@@ -993,3 +993,97 @@ def test_phases_text_renders_gated_steps_with_their_clock():
     text = injuries.phases_text(row, "2025-02-23", entries, "2025-03-06")
     assert "gate <=1/10 x14d -> 3 (1-2)" in text
     assert "clean 2/14d, eligible 2025-03-18" in text
+
+
+# ── standalone habits ─────────────────────────────────────────────────────────
+
+def _habit_requests(monkeypatch, responses, today="2026-07-15"):
+    calls = []
+
+    def request(method, path, **kwargs):
+        calls.append((method, path, kwargs))
+        return responses(method, path, kwargs)
+
+    monkeypatch.setattr(injuries, "_request", request)
+    monkeypatch.setattr(injuries, "user_today", lambda: today)
+    return calls
+
+
+def test_habit_add_creates_an_injury_less_habit(monkeypatch, capsys):
+    def responses(method, path, kwargs):
+        if method == "GET":
+            return []
+        return [{"id": "habit-1"}]
+
+    calls = _habit_requests(monkeypatch, responses)
+    injuries.cmd_habit_add(Namespace(name="  Morning mobility ", target="5", note="12 min video"))
+    post = next(kwargs for method, path, kwargs in calls if method == "POST")
+    assert post["body"] == {"injury_id": None, "kind": "habit", "name": "Morning mobility",
+                            "weekly_target": 5, "note": "12 min video"}
+    assert "created habit habit-1" in capsys.readouterr().out
+
+
+def test_habit_add_refuses_a_duplicate_name(monkeypatch):
+    def responses(method, path, kwargs):
+        return [{"id": "habit-1", "name": "Morning Mobility", "active": False}]
+
+    calls = _habit_requests(monkeypatch, responses)
+    with pytest.raises(SystemExit, match="already exists"):
+        injuries.cmd_habit_add(Namespace(name="morning mobility", target="5", note=None))
+    assert all(method != "POST" for method, _, _ in calls)
+
+
+@pytest.mark.parametrize("target", ["0", "8", "x"])
+def test_habit_add_rejects_an_out_of_range_target(monkeypatch, target):
+    _habit_requests(monkeypatch, lambda *_: [])
+    with pytest.raises(SystemExit, match="target"):
+        injuries.cmd_habit_add(Namespace(name="Stretching", target=target, note=None))
+
+
+def test_habit_update_only_touches_standalone_items(monkeypatch, capsys):
+    calls = _habit_requests(monkeypatch, lambda *_: [{"id": "habit-1"}])
+    injuries.cmd_habit_update(Namespace(id="habit-1", name=None, target="3", note="none", active="false"))
+    method, path, kwargs = calls[0]
+    assert (method, path) == ("PATCH", "recovery_plan_items")
+    assert kwargs["params"] == {"id": "eq.habit-1", "injury_id": "is.null"}
+    assert kwargs["body"]["weekly_target"] == 3
+    assert kwargs["body"]["note"] is None
+    assert kwargs["body"]["active"] is False
+
+
+def test_habit_update_reports_an_injury_item(monkeypatch):
+    _habit_requests(monkeypatch, lambda *_: [])
+    with pytest.raises(SystemExit, match="no standalone habit"):
+        injuries.cmd_habit_update(Namespace(id="item-1", name="X", target=None, note=None, active=None))
+
+
+def test_check_defaults_to_the_users_local_date(monkeypatch):
+    calls = _habit_requests(monkeypatch, lambda *_: [{"id": 1}], today="2026-07-15")
+    injuries.cmd_check(Namespace(item_id="habit-1", date=None))
+    assert calls[0][2]["body"] == {"item_id": "habit-1", "source": "chat", "done_date": "2026-07-15"}
+
+
+def test_uncheck_deletes_that_days_check(monkeypatch, capsys):
+    calls = _habit_requests(monkeypatch, lambda *_: [{"id": 1}], today="2026-07-15")
+    injuries.cmd_uncheck(Namespace(item_id="habit-1", date="2026-07-14"))
+    method, path, kwargs = calls[0]
+    assert (method, path) == ("DELETE", "plan_item_checks")
+    assert kwargs["params"] == {"item_id": "eq.habit-1", "done_date": "eq.2026-07-14"}
+    assert "unchecked item habit-1 on 2026-07-14" in capsys.readouterr().out
+
+
+def test_habits_lists_this_weeks_days(monkeypatch, capsys):
+    def responses(method, path, kwargs):
+        if path == "recovery_plan_items":
+            return [{"id": "habit-1", "name": "Morning mobility", "weekly_target": 5,
+                     "note": "a|b", "active": True}]
+        # Wednesday 2026-07-15: the week runs Mon 13 to Sun 19.
+        assert kwargs["params"]["done_date"] == "gte.2026-07-13"
+        return [{"item_id": "habit-1", "done_date": "2026-07-13"},
+                {"item_id": "habit-1", "done_date": "2026-07-15"}]
+
+    _habit_requests(monkeypatch, responses, today="2026-07-15")
+    injuries.cmd_habits(Namespace())
+    out = capsys.readouterr().out
+    assert "week 2026-07-13 to 2026-07-19" in out
+    assert "| habit-1 | Morning mobility | 2 | 5 | yes | Mon, Wed | a\\|b | True |" in out

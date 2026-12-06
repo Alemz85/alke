@@ -87,10 +87,12 @@ import {
   type GymBodyPart,
   type GymSessionPatch,
   type GymTemplatePatch,
+  type HabitPatch,
   type Injury,
   type NewGoal,
   type NewGymSession,
   type NewGymTemplate,
+  type NewHabit,
   type NewInjuryLog,
   type WorkoutManualInputsPatch
 } from '@shared/types'
@@ -171,7 +173,10 @@ function createWindow(): void {
   if (!position) mainWindow.maximize()
 
   mainWindow.on('ready-to-show', () => {
-    mainWindow.show()
+    // ALKE_SHOW_INACTIVE=1: a test instance (driven over CDP) appears without
+    // taking focus from whatever the owner is working in.
+    if (process.env.ALKE_SHOW_INACTIVE === '1') mainWindow.showInactive()
+    else mainWindow.show()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -293,6 +298,19 @@ function registerIpcHandlers(): void {
     IPC_CHANNELS.setPlanItemCheck,
     (_event, itemId: string, doneDate: string, done: boolean) =>
       offlineWrites.run('setPlanItemCheck', [itemId, doneDate, done])
+  )
+  ipcMain.handle(IPC_CHANNELS.getHabits, () => db.getHabits())
+  ipcMain.handle(IPC_CHANNELS.getHabitChecks, (_event, fromDate: string) =>
+    db.getHabitChecks(fromDate)
+  )
+  ipcMain.handle(IPC_CHANNELS.addHabit, (_event, habit: NewHabit) =>
+    offlineWrites.run('addHabit', [habit])
+  )
+  ipcMain.handle(IPC_CHANNELS.updateHabit, (_event, id: string, patch: HabitPatch) =>
+    offlineWrites.run('updateHabit', [id, patch])
+  )
+  ipcMain.handle(IPC_CHANNELS.deleteHabit, (_event, id: string) =>
+    offlineWrites.run('deleteHabit', [id])
   )
   ipcMain.handle(IPC_CHANNELS.getExercises, () => db.getExercises())
   ipcMain.handle(IPC_CHANNELS.addExercise, (_event, name: string, bodyPart: GymBodyPart | null) =>

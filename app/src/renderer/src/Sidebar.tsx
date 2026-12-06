@@ -5,7 +5,7 @@ import {
   Dumbbell,
   Moon,
   Sparkles,
-  Bandage,
+  PersonStanding,
   MessageSquare,
   CircleUser,
   Settings,
@@ -27,7 +27,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'gym', label: 'Gym', icon: Dumbbell },
   { id: 'recovery', label: 'Recovery', icon: Moon },
   { id: 'insights', label: 'Insights', icon: Sparkles },
-  { id: 'injuries', label: 'Injuries', icon: Bandage },
+  { id: 'injuries', label: 'Body care', icon: PersonStanding },
   { id: 'chat', label: 'Chat', icon: MessageSquare }
 ]
 

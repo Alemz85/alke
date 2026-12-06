@@ -6,6 +6,7 @@ Four tables track historical + active injuries, each with a progress log and a r
 - `injury_notes(id, injury_id, entry_date, entry_end_date, date_precision, noted_at, source, note, pain_level, context, workout_id)` — dated progress notes per injury, `pain_level` 0–10 (nullable), `source` is `chat` (you) or `user`, indexed by `(injury_id, entry_date desc)`. `entry_date` is the day, or the START of a span; `entry_end_date` (nullable) is the inclusive end — set it when a note covers a PERIOD rather than a single day (a months-long recurring pattern, a multi-week quiet stretch). `date_precision` (`day`/`month`/`year`, default `day`) says how coarse those dates are, so an approximate onset is stored and shown as `2025`, never `2025-01-01`. `context` is a text array tagging when it happened — valid values `during_workout`/`post_workout`/`at_rest`/`on_waking` (nullable); `workout_id` optionally links to the specific `workouts` row (nullable, `ON DELETE SET NULL`).
 - `recovery_plan_items(id, injury_id, name, kind, start_week, weekly_target, green_min, yellow_min, phases, target_sets, target_reps, steps, note, active, exercise_id, created_at, updated_at)` — the canonical plan used by both Injury and Gym. `start_week` is the cumulative plan week in which the item first becomes adherence-accountable. Every `kind='exercise'` item is catalog-linked (`exercise_id` set) with `target_sets`/`target_reps` — that's what makes a session built from the plan real, editable Gym rows instead of a locked block. A composite/multi-movement routine ALSO carries structured `steps`, an array of `{name, sets, reps, duration_seconds, distance_m, per_side, note}` entries, alongside its catalog link — so stretches and mobility work stay tabular and readable as plan-item detail rather than being buried in prose, without giving up the catalog link every exercise item now requires.
 - `plan_item_checks(id, item_id, done_date, source, created_at)` — one row per day a plan item was done, unique on `(item_id, done_date)`; `source` is `user`/`chat`/`gym`.
+- **Standalone habits**: a `recovery_plan_items` row with `injury_id` null (only `kind='habit'` may stand alone) is a routine the user tracks for its own sake — a morning mobility video, stretching — with `weekly_target` days a week and the same `plan_item_checks`. The app's Body care tab shows them above the injuries. See "Standalone habits" below.
 
 You **maintain** injuries yourself: read via `db.py` SELECTs, write via a separate, narrowly-scoped helper — `db.py` stays read-only. Use it from this directory:
 
@@ -26,7 +27,11 @@ python3 injuries.py plan-add <injury_id> --name ".." [--kind exercise|habit|cons
 python3 injuries.py plan-update <item_id> [--name ".."] [--kind ..] [--start-week 1-52] [--target 1-14|none] [--green-min 1-14|none] [--yellow-min 1-14|none] [--phases '[...]'|none] [--target-sets 1-20|none] [--target-reps 1-100|none] [--steps-file steps.json|none] [--note ".."] [--active true|false] --exercise "<catalog name>"|none [--create [--body-part ..]]
 python3 injuries.py plan-advance <item_id> [--date YYYY-MM-DD] [--undo] [--force]
 python3 injuries.py plan-remove <item_id>
-python3 injuries.py check <item_id> [--date YYYY-MM-DD]
+python3 injuries.py check <item_id> [--date YYYY-MM-DD]     # default: the user's today
+python3 injuries.py uncheck <item_id> [--date YYYY-MM-DD]
+python3 injuries.py habits
+python3 injuries.py habit-add --name ".." --target 1-7 [--note ".."]
+python3 injuries.py habit-update <item_id> [--name ".."] [--target 1-7] [--note ".."|none] [--active true|false]
 ```
 
 It writes only to `injuries`, `injury_notes`, `recovery_plan_items`, and `plan_item_checks`. The current injuries, their constraints, and their plans live in these tables — start from `injuries.py list`, and check before adding anything (don't duplicate what's already logged).
@@ -38,9 +43,14 @@ When to act, without being asked:
 - The user mentions pain, a flare-up, or a setback → log a dated entry (`injuries.py note`) on the relevant injury, creating it first with `injuries.py add` if it isn't logged yet. If they say WHEN it happened relative to activity, pass `--context` (and `--workout <id>` if you can identify the specific workout from the DB). If they narrate a HISTORY (multiple events, phases, or a "for the last few months…" pattern) rather than a single moment, decompose it into several backdated entries — see "Summary vs. log" below — instead of one lumped note or a paragraph in the summary.
 - The user reports a milestone (pain-free streak, return to a movement, cleared threshold) → log an entry.
 - The user says they did their rehab work → `check` the matching `recovery_plan_items` item(s) (look them up with `plan-list` first if unsure of the id).
+- The user says they did a habit they track ("did my mobility this morning", "stretched last night") → `injuries.py habits` for the id, then `check` it for that day. If it is a routine they clearly mean to keep doing and no habit matches, offer to add one rather than adding it silently.
 - You notice a risk pattern in the data itself (fast ramp, ACWR spike, load on a compromised area) → log an entry on the affected injury describing what you observed, even if the user hasn't said anything.
 - **You and the user agree on what happens NEXT — a taper, a progression, an exit criterion, a "once X, we do Y" — → write it down in the same turn you agree it.** See "Agreed next steps" below. This trigger is not event-driven like the four above: nothing has happened yet, which is exactly why it gets lost.
 - After any of the above, or when the picture has meaningfully changed, refresh that injury's `recovery_plan` via `injuries.py update` so it stays current rather than stale. Only touch `summary` when the injury's timeless identity actually changed (a new provocation, a corrected mechanism, a revised diagnostic status) — how it's *doing* is a log entry, not a summary edit.
+
+### Standalone habits
+
+A habit that belongs to no injury lives in the same table with `injury_id` null. Use the `habit-*` verbs for these; `plan-add` always needs an injury and is for rehab plans. Keep them few and named the way the user names them ("Morning mobility", not a clinical label), put the dose, cue or video link in `--note`, and set `--target` to the days a week the user actually intends, not an ideal. Archive with `habit-update <id> --active false` when they drop one: history keeps its checks. A habit is not rehab adherence: never score it with the injury thresholds or read a missed week as a setback.
 
 ### Agreed next steps — a decision is not saved until it is written
 

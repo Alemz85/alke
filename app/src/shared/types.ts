@@ -367,7 +367,9 @@ export interface RecoveryPlanPhase {
 
 export interface RecoveryPlanItem {
   id: string
-  injury_id: string
+  // Null for a standalone habit (kind 'habit' only): a routine that belongs to
+  // no injury, shown in the Body care tab's Habits section.
+  injury_id: string | null
   name: string
   // 'exercise' = rehab work (counts toward adherence); 'activity' = cleared/
   // allowed training (tracked, not scored); 'habit' = recurring non-exercise
@@ -403,6 +405,15 @@ export interface RecoveryPlanItem {
   created_at: string | null
   updated_at: string | null
 }
+
+// A standalone habit is a RecoveryPlanItem with injury_id null and kind 'habit'.
+export interface NewHabit {
+  name: string
+  weekly_target: number // 1–7 days a week (one check per day)
+  note?: string | null // cue, dose or a link to the routine
+}
+
+export type HabitPatch = Partial<Pick<RecoveryPlanItem, 'name' | 'weekly_target' | 'note' | 'active'>>
 
 export interface PlanItemCheck {
   id: number
@@ -781,6 +792,12 @@ export interface HealthApi {
   updateInjuryStartedAt(injuryId: string, startedAt: string): Promise<QueueableWriteResult<Injury>>
   getInjuryPlanChecks(injuryId: string, fromDate: string): Promise<PlanItemCheck[]>
   setPlanItemCheck(itemId: string, doneDate: string, done: boolean): Promise<QueueableWriteResult<void>>
+  // Standalone habits (plan items with no injury); checks go through setPlanItemCheck.
+  getHabits(): Promise<RecoveryPlanItem[]>
+  getHabitChecks(fromDate: string): Promise<PlanItemCheck[]>
+  addHabit(habit: NewHabit): Promise<QueueableWriteResult<RecoveryPlanItem>>
+  updateHabit(id: string, patch: HabitPatch): Promise<QueueableWriteResult<RecoveryPlanItem>>
+  deleteHabit(id: string): Promise<QueueableWriteResult<void>>
   getExercises(): Promise<Exercise[]>
   addExercise(name: string, bodyPart: GymBodyPart | null): Promise<QueueableWriteResult<Exercise>>
   getGymTemplates(): Promise<GymTemplate[]>
@@ -891,6 +908,11 @@ export const IPC_CHANNELS = {
   updateInjuryStartedAt: 'db:updateInjuryStartedAt',
   getInjuryPlanChecks: 'db:getInjuryPlanChecks',
   setPlanItemCheck: 'db:setPlanItemCheck',
+  getHabits: 'db:getHabits',
+  getHabitChecks: 'db:getHabitChecks',
+  addHabit: 'db:addHabit',
+  updateHabit: 'db:updateHabit',
+  deleteHabit: 'db:deleteHabit',
   getExercises: 'db:getExercises',
   addExercise: 'db:addExercise',
   getGymTemplates: 'db:getGymTemplates',

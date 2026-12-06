@@ -19,14 +19,14 @@ describe('active injury cards are user-reorderable', () => {
   })
 
   it('renders the active list from the reconciled order, not the raw active array', () => {
-    const listMatch = source.match(/<div className="injury-list">([\s\S]*?)<\/div>\s*\)\s*\)\s*: history/)
+    const listMatch = source.match(/<div className="injury-list">([\s\S]*?)<\/div>\s*\)\s*\}\s*<\/section>/)
     expect(listMatch).not.toBeNull()
     const body = listMatch?.[1] ?? ''
     expect(body).toContain('orderedActive.map((injury)')
   })
 
   it('history table is untouched by reordering (no ReorderHandle, no cardOrder wiring)', () => {
-    const historySection = source.match(/history\.length === 0 \? \(([\s\S]*?)\n {6}\)/)?.[1] ?? ''
+    const historySection = source.match(/history\.length === 0 \? \(([\s\S]*?)<\/section>/)?.[1] ?? ''
     expect(historySection).not.toContain('ReorderHandle')
     expect(historySection).not.toContain('cardOrder')
   })
@@ -50,7 +50,7 @@ describe('active injury cards are user-reorderable', () => {
   })
 
   it('drop reorders via moveBefore(draggedId, targetId), guarding a drop onto itself', () => {
-    const cardMatch = source.match(/onDrop: \(e\) => \{[\s\S]*?\n {18}\},/)
+    const cardMatch = source.match(/onDrop: \(e\) => \{[\s\S]*?\n\s*\},/)
     expect(cardMatch).not.toBeNull()
     const body = cardMatch?.[0] ?? ''
     expect(body).toContain('if (draggedId == null || draggedId === injury.id) return')

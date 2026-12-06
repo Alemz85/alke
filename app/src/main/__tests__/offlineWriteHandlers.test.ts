@@ -23,6 +23,9 @@ function database(): OfflineWriteDatabase {
     updateInjuryPlanStart: vi.fn(async () => ({})),
     updateInjuryStartedAt: vi.fn(async () => ({})),
     setPlanItemCheck: vi.fn(async () => undefined),
+    addHabit: vi.fn(async () => ({})),
+    updateHabit: vi.fn(async () => ({})),
+    deleteHabit: vi.fn(async () => undefined),
     addGymTemplate: vi.fn(async () => ({})),
     updateGymTemplate: vi.fn(async () => ({})),
     deleteGymTemplate: vi.fn(async () => undefined),
@@ -49,6 +52,7 @@ describe('executeOfflineWrite', () => {
     const template = { name: 'A', notes: null, items: [] }
     const session = { sets: [] }
     const goal = { title: 'Run a 10k', description: null, duration_days: 30 }
+    const habit = { name: 'Morning mobility', weekly_target: 5 }
 
     await executeOfflineWrite(db, operation('addInjuryLog', [note]))
     await executeOfflineWrite(db, operation('addGymTemplate', [template]))
@@ -56,6 +60,7 @@ describe('executeOfflineWrite', () => {
     await executeOfflineWrite(db, operation('addGymSession', [session]))
     await executeOfflineWrite(db, operation('addProtein', ['2026-07-13', 40]))
     await executeOfflineWrite(db, operation('addGoal', [goal]))
+    await executeOfflineWrite(db, operation('addHabit', [habit]))
 
     expect(db.addInjuryLog).toHaveBeenCalledWith(note, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
     expect(db.addGymTemplate).toHaveBeenCalledWith(template, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
@@ -67,11 +72,14 @@ describe('executeOfflineWrite', () => {
     expect(db.addGymSession).toHaveBeenCalledWith(session, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
     expect(db.addProtein).toHaveBeenCalledWith('2026-07-13', 40, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
     expect(db.addGoal).toHaveBeenCalledWith(goal, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+    expect(db.addHabit).toHaveBeenCalledWith(habit, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
   })
 
   it('replays ordered state changes using their original arguments', async () => {
     const db = database()
     await executeOfflineWrite(db, operation('setPlanItemCheck', ['item', '2026-07-13', false]))
+    await executeOfflineWrite(db, operation('updateHabit', ['habit', { active: false }]))
+    await executeOfflineWrite(db, operation('deleteHabit', ['habit']))
     await executeOfflineWrite(db, operation('updateGymTemplate', ['template', { name: 'B' }]))
     await executeOfflineWrite(db, operation('deleteGymSession', ['session']))
     await executeOfflineWrite(db, operation('deleteInjuryLog', [42]))
@@ -87,6 +95,8 @@ describe('executeOfflineWrite', () => {
     await executeOfflineWrite(db, operation('updateUserConfig', [{ hr_max: 190 }]))
 
     expect(db.setPlanItemCheck).toHaveBeenCalledWith('item', '2026-07-13', false)
+    expect(db.updateHabit).toHaveBeenCalledWith('habit', { active: false })
+    expect(db.deleteHabit).toHaveBeenCalledWith('habit')
     expect(db.updateGymTemplate).toHaveBeenCalledWith('template', { name: 'B' })
     expect(db.deleteGymSession).toHaveBeenCalledWith('session')
     expect(db.deleteInjuryLog).toHaveBeenCalledWith(42)

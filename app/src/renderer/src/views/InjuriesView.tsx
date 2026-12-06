@@ -48,6 +48,7 @@ import { BadgeDomain } from '../components/BadgeDomain'
 import type { Domain } from '../components/domain'
 import { RecoveryPlanDetail } from '../components/RecoveryPlanDetail'
 import { useCardOrder } from '../hooks/useCardOrder'
+import { ArchivedHabits, HabitsSection } from './HabitsSection'
 import {
   toZonedYMD,
   ymdKey,
@@ -1815,13 +1816,7 @@ function NotesFeed({ log }: { log: InjuryLogEntry[] }): ReactElement | null {
 
 // ── injury header (name, badges, body area, since) ────────────────────────────
 
-function InjuryHeader({
-  injury,
-  showSince = true
-}: {
-  injury: Injury
-  showSince?: boolean
-}): ReactElement {
+function InjuryHeader({ injury }: { injury: Injury }): ReactElement {
   return (
     <div className="injury-card-header">
       <h3 className="injury-name">{injury.name}</h3>
@@ -1834,7 +1829,6 @@ function InjuryHeader({
         )}
         {injury.body_area && <span className="injury-body-area">{injury.body_area}</span>}
       </div>
-      {showSince && <span className="injury-since">since {formatDate(injury.started_at)}</span>}
     </div>
   )
 }
@@ -1934,19 +1928,12 @@ function ActiveInjuryCard({
   }
 }): ReactElement {
   const { log, plan, checks } = useInjuryData(injury.id, true, todayYMD)
-  const now = useMemo(() => new Date(`${todayYMD}T12:00:00Z`), [todayYMD])
-
-  const stats = useMemo(() => flareStats(log, now), [log, now])
-  const adherence = adherencePct(plan, checks, todayYMD, 7, injury.plan_started_at)
 
   const [flareOpen, setFlareOpen] = useState(false)
   const [planOpen, setPlanOpen] = useState(false)
 
-  const flareCaption =
-    stats.lastFlare == null
-      ? 'No flares in the last 90 days'
-      : `Last flare: ${stats.lastFlare.daysAgo} days ago · ${stats.lastFlare.pain}/10`
-
+  // The preview stays compact (name, status, actions): flare frequency,
+  // intensity, trend and adherence live in the full view only.
   return (
     <>
       <div
@@ -1974,10 +1961,6 @@ function ActiveInjuryCard({
         />
 
         <InjuryHeader injury={injury} />
-
-        <StatRow stats={stats} adherence={adherence} />
-
-        <p className="injury-flare-caption">{flareCaption}</p>
 
         <ActionRow
           injury={injury}
@@ -2053,10 +2036,10 @@ function InjuryFullView({
     <div className="injury-full">
       <button type="button" className="injury-back" onClick={onBack}>
         <ArrowLeft size={16} strokeWidth={1.75} />
-        Injuries
+        Body care
       </button>
 
-      <InjuryHeader injury={injury} showSince={false} />
+      <InjuryHeader injury={injury} />
 
       <StartedAtControl injury={injury} todayYMD={todayYMD} readOnly={readOnly} />
 
@@ -2233,20 +2216,21 @@ export function InjuriesView(): ReactElement {
 
   return (
     <div className="view">
-      <TabHeader eyebrow="Compiled by the analysis agent" title="Injuries" />
+      <TabHeader eyebrow="Habits & injuries" title="Body care" />
       <p className="injury-intro">
-        Track flares and recovery here. The analysis chat maintains the summaries and plans; your
-        quick-logs feed the same record.
+        The routines you keep and the injuries you&rsquo;re recovering from. Tick habits here or tell
+        the chat; the chat maintains injury summaries and plans, and your quick-logs feed the same
+        record.
       </p>
 
-      <div className="injury-switcher" role="tablist" aria-label="Injury view">
+      <div className="injury-switcher" role="tablist" aria-label="Body care view">
         <button
           role="tab"
           aria-selected={tab === 'active'}
           className={tab === 'active' ? 'chip chip--active' : 'chip'}
           onClick={() => setTab('active')}
         >
-          Active
+          Current
         </button>
         <button
           role="tab"
@@ -2258,72 +2242,95 @@ export function InjuriesView(): ReactElement {
         </button>
       </div>
 
-      {injuriesQuery.isLoading ? (
-        <p className="injury-log-empty">Loading…</p>
-      ) : tab === 'active' ? (
-        active.length === 0 ? (
-          <EmptyState message="No active injuries. Tell the analysis chat about a flare-up or setback and it will start tracking it here." />
-        ) : (
-          <div className="injury-list">
-            {orderedActive.map((injury) => (
-              <ActiveInjuryCard
-                key={injury.id}
-                injury={injury}
-                todayYMD={todayYMD}
-                timezone={timezone}
-                onOpen={() => setSelectedInjuryId(injury.id)}
-                reorder={{
-                  dragging: draggedId === injury.id,
-                  isFirst: cardOrder.isFirst(injury.id),
-                  isLast: cardOrder.isLast(injury.id),
-                  onDragStart: (e) => {
-                    setDraggedId(injury.id)
-                    e.dataTransfer.effectAllowed = 'move'
-                  },
-                  onDragEnd: () => setDraggedId(null),
-                  onDragOver: (e) => {
-                    if (draggedId == null || draggedId === injury.id) return
-                    e.preventDefault()
-                    e.dataTransfer.dropEffect = 'move'
-                  },
-                  onDrop: (e) => {
-                    e.preventDefault()
-                    if (draggedId == null || draggedId === injury.id) return
-                    cardOrder.moveBefore(draggedId, injury.id)
-                    setDraggedId(null)
-                  },
-                  onMoveUp: () => cardOrder.moveUp(injury.id),
-                  onMoveDown: () => cardOrder.moveDown(injury.id)
-                }}
-              />
-            ))}
-          </div>
-        )
-      ) : history.length === 0 ? (
-        <EmptyState message="No resolved injuries yet." />
+      {tab === 'active' ? (
+        <>
+          <HabitsSection todayYMD={todayYMD} />
+
+          <section>
+            <div className="injury-section-head">
+              <span className="injury-section-eyebrow">Recovery</span>
+              <h2 className="injury-section-title">Injuries</h2>
+            </div>
+            {injuriesQuery.isLoading ? (
+              <p className="injury-log-empty">Loading…</p>
+            ) : active.length === 0 ? (
+              <EmptyState message="No active injuries. Tell the analysis chat about a flare-up or setback and it will start tracking it here." />
+            ) : (
+              <div className="injury-list">
+                {orderedActive.map((injury) => (
+                  <ActiveInjuryCard
+                    key={injury.id}
+                    injury={injury}
+                    todayYMD={todayYMD}
+                    timezone={timezone}
+                    onOpen={() => setSelectedInjuryId(injury.id)}
+                    reorder={{
+                      dragging: draggedId === injury.id,
+                      isFirst: cardOrder.isFirst(injury.id),
+                      isLast: cardOrder.isLast(injury.id),
+                      onDragStart: (e) => {
+                        setDraggedId(injury.id)
+                        e.dataTransfer.effectAllowed = 'move'
+                      },
+                      onDragEnd: () => setDraggedId(null),
+                      onDragOver: (e) => {
+                        if (draggedId == null || draggedId === injury.id) return
+                        e.preventDefault()
+                        e.dataTransfer.dropEffect = 'move'
+                      },
+                      onDrop: (e) => {
+                        e.preventDefault()
+                        if (draggedId == null || draggedId === injury.id) return
+                        cardOrder.moveBefore(draggedId, injury.id)
+                        setDraggedId(null)
+                      },
+                      onMoveUp: () => cardOrder.moveUp(injury.id),
+                      onMoveDown: () => cardOrder.moveDown(injury.id)
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        </>
       ) : (
-        <div className="injury-hist-wrap">
-          <table className="injury-hist-table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Body area</th>
-                <th>Severity</th>
-                <th>Duration</th>
-                <th>Resolved</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.map((injury) => (
-                <HistoryRow
-                  key={injury.id}
-                  injury={injury}
-                  onOpen={() => setSelectedInjuryId(injury.id)}
-                />
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <section>
+            <div className="injury-section-head">
+              <span className="injury-section-eyebrow">Recovery</span>
+              <h2 className="injury-section-title">Resolved injuries</h2>
+            </div>
+            {injuriesQuery.isLoading ? (
+              <p className="injury-log-empty">Loading…</p>
+            ) : history.length === 0 ? (
+              <EmptyState message="No resolved injuries yet." />
+            ) : (
+              <div className="injury-hist-wrap">
+                <table className="injury-hist-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Body area</th>
+                      <th>Severity</th>
+                      <th>Duration</th>
+                      <th>Resolved</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {history.map((injury) => (
+                      <HistoryRow
+                        key={injury.id}
+                        injury={injury}
+                        onOpen={() => setSelectedInjuryId(injury.id)}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+          <ArchivedHabits todayYMD={todayYMD} />
+        </>
       )}
     </div>
   )

@@ -291,7 +291,7 @@ function App(): ReactElement {
   }, [queryClient])
 
   // Mirrors openGymTemplates/openSessions — a chat rich-block's "View" link
-  // switches straight to the Injuries tab (its recovery-plan cards).
+  // switches straight to the Body care tab (its recovery-plan cards).
   const openInjuries = useCallback((): void => {
     setActiveTab('injuries')
   }, [])

@@ -87,7 +87,7 @@ When the user asks for a new lifting plan (a fresh mesocycle, a swap of exercise
 
 You still own injury and goal maintenance in a default chat — the mode files just keep the detailed rules out of context until the topic actually comes up:
 
-- The user mentions pain, a flare-up, a milestone, rehab work done, or you spot an injury-risk pattern worth logging → run `python3 ctx.py file modes/injuries.md` first, then follow its "when to act" rules (it covers the tables, `injuries.py` commands, and the weekly-target rulebook).
+- The user mentions pain, a flare-up, a milestone, rehab work done, a tracked habit done (a routine like morning mobility or stretching), or you spot an injury-risk pattern worth logging → run `python3 ctx.py file modes/injuries.md` first, then follow its "when to act" rules (it covers the tables, `injuries.py` commands, and the weekly-target rulebook).
 - A goal gets settled, achieved, paused, or abandoned in conversation, or goal metrics need designing or refreshing → run `python3 ctx.py file modes/goals.md` first, then follow it (`goals.py` commands and metric-design guidance).
 
 Read the mode file before acting, not after — the write helpers have semantics (efficacy thresholds, deactivate-vs-remove, metric validation) that aren't guessable.

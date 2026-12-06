@@ -35,6 +35,7 @@ import {
   type GymTemplateItem,
   type GymTemplatePatch,
   type GymTemplateRun,
+  type HabitPatch,
   type Injury,
   type InjuryLogEntry,
   type NewGoal,
@@ -42,6 +43,7 @@ import {
   type NewGymSet,
   type NewGymTemplate,
   type NewGymTemplateItem,
+  type NewHabit,
   type NewInjuryLog,
   type PlanItemCheck,
   type ProteinDay,
@@ -1149,6 +1151,134 @@ export async function setPlanItemCheck(
 
     if (error) throw new Error(`setPlanItemCheck: ${error.message}`)
   }
+}
+
+// ---- Standalone habits (plan items with no injury) ----
+// A habit is a recovery_plan_items row with injury_id null and kind 'habit'
+// (migration 20261206120000). Day checks reuse plan_item_checks and
+// setPlanItemCheck above, so they get the same offline queue and the same
+// `injuries.py check` in chat.
+
+function assertHabitName(name: unknown): string {
+  if (typeof name !== 'string' || name.trim().length === 0 || name.trim().length > 120) {
+    throw new Error('habit name must be 1–120 characters')
+  }
+  return name.trim()
+}
+
+function assertHabitTarget(target: unknown): number {
+  // One check per day, so a week holds at most 7.
+  if (typeof target !== 'number' || !Number.isInteger(target) || target < 1 || target > 7) {
+    throw new Error('weekly target must be a whole number from 1 to 7')
+  }
+  return target
+}
+
+function normalizeHabitNote(note: unknown): string | null {
+  if (note == null) return null
+  if (typeof note !== 'string') throw new Error('habit note must be text')
+  const trimmed = note.trim()
+  if (trimmed.length > 2000) throw new Error('habit note is too long')
+  return trimmed.length === 0 ? null : trimmed
+}
+
+function toHabit(row: unknown): RecoveryPlanItem {
+  return normalizeNumeric(row as RecoveryPlanItem, RECOVERY_PLAN_ITEM_NUMERIC_KEYS)
+}
+
+/** Every standalone habit, active first, oldest first within each group. */
+export async function getHabits(): Promise<RecoveryPlanItem[]> {
+  const { data, error } = await getClient()
+    .from('recovery_plan_items')
+    .select(RECOVERY_PLAN_ITEM_COLUMNS)
+    .is('injury_id', null)
+    .order('active', { ascending: false })
+    .order('created_at', { ascending: true })
+
+  if (error) throw new Error(`getHabits: ${error.message}`)
+  return (data ?? []).map(toHabit)
+}
+
+export async function getHabitChecks(fromDate: string): Promise<PlanItemCheck[]> {
+  assertDate(fromDate, 'fromDate')
+  const supabase = getClient()
+
+  const { data: items, error: itemsError } = await supabase
+    .from('recovery_plan_items')
+    .select('id')
+    .is('injury_id', null)
+
+  if (itemsError) throw new Error(`getHabitChecks (items): ${itemsError.message}`)
+  if (!items || items.length === 0) return []
+
+  const { data: checks, error } = await supabase
+    .from('plan_item_checks')
+    .select(PLAN_ITEM_CHECK_COLUMNS)
+    .in(
+      'item_id',
+      items.map((item) => item.id)
+    )
+    .gte('done_date', fromDate)
+
+  if (error) throw new Error(`getHabitChecks: ${error.message}`)
+  return (checks ?? []) as PlanItemCheck[]
+}
+
+/** The queue's mutation id becomes the row id, so a replayed add is a no-op. */
+export async function addHabit(habit: NewHabit, mutationId: string): Promise<RecoveryPlanItem> {
+  assertUuid(mutationId, 'mutationId')
+  const row = {
+    id: mutationId,
+    injury_id: null,
+    kind: 'habit',
+    name: assertHabitName(habit.name),
+    weekly_target: assertHabitTarget(habit.weekly_target),
+    note: normalizeHabitNote(habit.note)
+  }
+
+  const { data, error } = await getClient()
+    .from('recovery_plan_items')
+    .upsert(row, { onConflict: 'id' })
+    .select(RECOVERY_PLAN_ITEM_COLUMNS)
+    .single()
+
+  if (error) throw new Error(`addHabit: ${error.message}`)
+  return toHabit(data)
+}
+
+export async function updateHabit(id: string, patch: HabitPatch): Promise<RecoveryPlanItem> {
+  assertUuid(id, 'habit_id')
+  const row: Record<string, unknown> = { updated_at: new Date().toISOString() }
+  if (patch.name !== undefined) row.name = assertHabitName(patch.name)
+  if (patch.weekly_target !== undefined) row.weekly_target = assertHabitTarget(patch.weekly_target)
+  if (patch.note !== undefined) row.note = normalizeHabitNote(patch.note)
+  if (patch.active !== undefined) {
+    if (typeof patch.active !== 'boolean') throw new Error('active must be true or false')
+    row.active = patch.active
+  }
+
+  // The injury_id filter keeps this path from ever editing an injury's plan item.
+  const { data, error } = await getClient()
+    .from('recovery_plan_items')
+    .update(row)
+    .eq('id', id)
+    .is('injury_id', null)
+    .select(RECOVERY_PLAN_ITEM_COLUMNS)
+    .single()
+
+  if (error) throw new Error(`updateHabit: ${error.message}`)
+  return toHabit(data)
+}
+
+/** Permanently delete a habit and its day checks (cascade). Archiving keeps them. */
+export async function deleteHabit(id: string): Promise<void> {
+  assertUuid(id, 'habit_id')
+  const { error } = await getClient()
+    .from('recovery_plan_items')
+    .delete()
+    .eq('id', id)
+    .is('injury_id', null)
+  if (error) throw new Error(`deleteHabit: ${error.message}`)
 }
 
 // ---- Gym lifting (exercises catalog, templates, session logs) ----
