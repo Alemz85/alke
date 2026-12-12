@@ -47,7 +47,7 @@ export function ExerciseDisclosure({
         onClick={onToggle}
       >
         <span className="gym-log-exercise-label">
-          <ExerciseGlyph name={block.exerciseName} exerciseId={block.exerciseId} size={24} />
+          <ExerciseGlyph name={block.exerciseName} exerciseId={block.exerciseId} size={36} />
           <span className="gym-log-exercise-name">{block.exerciseName}</span>
         </span>
         <span className="gym-log-exercise-summary tabular-nums">

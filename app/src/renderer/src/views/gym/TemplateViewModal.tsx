@@ -20,6 +20,9 @@ import {
 } from './gymFormat'
 import '../GymView.css'
 
+// Exercise glyph: as tall as the name plus one line of note (22.5 + 4 + 16.8 px).
+const GLYPH_SIZE = 40
+
 type Item = GymTemplate['items'][number]
 
 function fmtStarted(iso: string | null): string {
@@ -288,9 +291,9 @@ export function TemplateViewModal({
                 return (
                   <li key={i} className="gym-tv-exercise">
                     <span className="gym-tv-exercise-index tabular-nums">{i + 1}</span>
+                    <ExerciseGlyph name={item.exercise_name} exerciseId={item.exercise_id} size={GLYPH_SIZE} />
                     <span className="gym-tv-exercise-main">
                       <span className="gym-tv-exercise-name-row">
-                        <ExerciseGlyph name={item.exercise_name} exerciseId={item.exercise_id} size={22} />
                         <span className="gym-tv-exercise-name">{item.exercise_name}</span>
                         {bodyPart && (
                           <span className="gym-tv-exercise-bodypart">{displayBodyPart(bodyPart)}</span>

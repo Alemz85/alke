@@ -54,11 +54,10 @@ function RoutineList({ steps, limit }: { steps: RecoveryPlanStep[]; limit?: numb
       {shown.map((step, i) => (
         <li key={`${step.name}-${i}`} className="gym-tv-exercise">
           <span className="gym-tv-exercise-index tabular-nums">{i + 1}</span>
+          {/* As tall as the name plus one line of note; the preview shows no notes. */}
+          <ExerciseGlyph name={step.name} size={limit != null ? 32 : 40} />
           <span className="gym-tv-exercise-main">
-            <span className="gym-tv-exercise-name-row">
-              <ExerciseGlyph name={step.name} size={22} />
-              <span className="gym-tv-exercise-name">{step.name}</span>
-            </span>
+            <span className="gym-tv-exercise-name">{step.name}</span>
             {step.note && limit == null && <span className="gym-tv-exercise-note">{step.note}</span>}
           </span>
           <span className="gym-tv-exercise-target tabular-nums">{formatRecoveryStepDose(step)}</span>

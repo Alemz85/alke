@@ -19,7 +19,7 @@ export function RecoveryRoutineTable({ item }: { item: RecoveryPlanItem }): Reac
       {item.steps.map((step, stepIndex) => (
         <div className="recovery-detail-step" role="row" key={`${step.name}-${stepIndex}`}>
           <span role="cell" className="recovery-detail-step-movement">
-            <ExerciseGlyph name={step.name} size={18} />
+            <ExerciseGlyph name={step.name} size={36} />
             <span><strong>{step.name}</strong>{step.note && <small>{step.note}</small>}</span>
           </span>
           <span role="cell" className="tabular-nums">{formatRecoveryStepDose(step)}</span>
@@ -227,11 +227,9 @@ export function RecoveryPlanDetail({
                     return (
                       <li key={item.id} className="recovery-detail-row">
                         <span className="recovery-detail-index tabular-nums">{index + 1}</span>
+                        <ExerciseGlyph name={item.name} exerciseId={item.exercise_id} size={40} />
                         <div className="recovery-detail-copy">
-                          <span className="recovery-detail-name-row">
-                            <ExerciseGlyph name={item.name} exerciseId={item.exercise_id} size={22} />
-                            <strong className="recovery-detail-name">{item.name}</strong>
-                          </span>
+                          <strong className="recovery-detail-name">{item.name}</strong>
                           {itemDose && <span className="recovery-detail-dose tabular-nums">{itemDose}</span>}
                           {item.note && <p className="recovery-detail-note">{item.note}</p>}
                           <RecoveryRoutineTable item={item} />

@@ -2209,8 +2209,10 @@ select.gym-input {
 
 .gym-tv-exercise {
   display: grid;
-  grid-template-columns: 24px 1fr auto;
-  align-items: start;
+  /* number | glyph | name and note | dose. Centred: the glyph is as tall as
+     the name plus one line of note, and the row reads as one band. */
+  grid-template-columns: 24px auto minmax(0, 1fr) auto;
+  align-items: center;
   gap: var(--space-sm);
   padding: var(--space-sm) 0;
   border-bottom: 1px solid var(--color-divider-soft);
@@ -2789,11 +2791,11 @@ select.gym-input {
   outline-offset: -2px;
 }
 
-/* Glyph + name; the 24px glyph fits inside the row's 22px line plus padding. */
+/* Glyph + name, the glyph centred on the name. */
 .gym-log-exercise-label {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-sm);
   min-width: 0;
 }
 
