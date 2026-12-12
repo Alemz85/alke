@@ -56,6 +56,8 @@ def _run_synthetic(monkeypatch, with_ef=True, with_rhr=True, with_vo2=True,
                              # watts per beat — the manual-input power channel.
                              # A different UNIT from `ef`, hence its own column.
                              "power_ef": (1.2 + 0.4 * i / 300) if with_power_ef else None,
+                             # VO2max from a steady treadmill walk (v7 channel).
+                             "walk_vo2max": (41.0 + 6.0 * i / 300) if "walk" in aerobic_type else None,
                              "decoupling_pct": 4.0, "hrr60": None})
         if i % 2 == 0:
             w = {"id": f"str{i}", "type": "functional_strength_training",

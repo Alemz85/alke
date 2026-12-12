@@ -123,21 +123,39 @@ def update_hr_max(sb: Client, hr_max: int) -> None:
     sb.table("user_config").update({"hr_max": hr_max}).eq("id", 1).execute()
 
 
+# computed_workout columns added by later migrations: `power_ef` (20260830120000)
+# and `walk_vo2max` (20261212120000). Either may be missing on a database where the
+# migration has not been pushed yet; the nightly cron and the push are
+# independent events, so readers and writers degrade instead of failing.
+OPTIONAL_COMPUTED_COLUMNS = ("power_ef", "walk_vo2max")
+
+
 def upsert_computed_workouts(sb: Client, rows: list[dict]) -> None:
     """Write per-workout metrics, degrading gracefully on a pre-migration DB.
 
-    `power_ef` (migration 20260830120000) is the only column that may not exist
-    yet; on a schema-cache/unknown-column failure the whole batch is retried
-    without it so a nightly run that lands before the migration is pushed still
-    writes every other metric instead of failing outright."""
+    On a schema-cache/unknown-column failure the batch is retried without the
+    optional column(s) the error names (all of them when it names none), so a
+    nightly run that lands before a migration is pushed still writes every
+    other metric instead of failing outright."""
     try:
         _upsert_computed_workout_rows(sb, rows)
+        return
     except Exception as e:  # noqa: BLE001 — pre-migration DB must not fail the job
-        if not any("power_ef" in row for row in rows):
+        present = [c for c in OPTIONAL_COMPUTED_COLUMNS if any(c in row for row in rows)]
+        if not present:
             raise
-        print(f"computed_workout.power_ef unavailable ({e}); writing without it")
+        named = [c for c in present if c in str(e)] or present
+        print(f"computed_workout {', '.join(named)} unavailable ({e}); writing without")
+        trimmed = [{k: v for k, v in row.items() if k not in named} for row in rows]
+    try:
+        _upsert_computed_workout_rows(sb, trimmed)
+    except Exception as e:  # noqa: BLE001 — the other optional column may be missing too
+        rest = [c for c in OPTIONAL_COMPUTED_COLUMNS if any(c in row for row in trimmed)]
+        if not rest:
+            raise
+        print(f"computed_workout {', '.join(rest)} unavailable ({e}); writing without")
         _upsert_computed_workout_rows(
-            sb, [{k: v for k, v in row.items() if k != "power_ef"} for row in rows]
+            sb, [{k: v for k, v in row.items() if k not in rest} for row in trimmed]
         )
 
 
@@ -158,11 +176,21 @@ def fetch_computed_workouts(sb: Client) -> list[dict]:
     def build(columns: str):
         return lambda: sb.table("computed_workout").select(columns).order("workout_id")
 
-    try:
-        return _fetch_all(build(f"{COMPUTED_WORKOUT_BASE_COLUMNS}, power_ef"))
-    except Exception as e:  # noqa: BLE001 — pre-migration DB must not fail the job
-        print(f"computed_workout.power_ef unavailable ({e}); reading base columns only")
-        return _fetch_all(build(COMPUTED_WORKOUT_BASE_COLUMNS))
+    # Widest projection first, then narrower ones, so a database missing either
+    # later column still yields every metric it has.
+    projections = [
+        f"{COMPUTED_WORKOUT_BASE_COLUMNS}, power_ef, walk_vo2max",
+        f"{COMPUTED_WORKOUT_BASE_COLUMNS}, power_ef",
+        COMPUTED_WORKOUT_BASE_COLUMNS,
+    ]
+    for i, columns in enumerate(projections):
+        try:
+            return _fetch_all(build(columns))
+        except Exception as e:  # noqa: BLE001 — pre-migration DB must not fail the job
+            if i == len(projections) - 1:
+                raise
+            print(f"computed_workout projection unavailable ({e}); trying a narrower one")
+    raise AssertionError("unreachable")
 
 
 def fetch_computed_workout_zones(sb: Client) -> dict[str, dict]:

@@ -138,6 +138,138 @@ def power_ef(avg_watts: float | None, avg_hr: float | None) -> float | None:
     return float(avg_watts) / float(avg_hr)
 
 
+# ---------------------------------------------------------------------------
+# v7 — TREADMILL-WALK VO2max: a fitness reading from an incline treadmill walk.
+# Before v7, walks were training load only. A treadmill walk whose distance and
+# grade are known has a known metabolic cost (ACSM walking equation), and heart-
+# rate reserve tracks VO2 reserve (Swain 1997), so each steady walk estimates
+# VO2max directly:
+#
+#     VO2_work = 0.1·S + 1.8·S·G + 3.5                      S m/min, G fraction
+#     VO2max  ≈ 3.5 + (VO2_work − 3.5) / ((HR − RHR) / (HRmax − RHR))
+#
+# Working in VO2max units rather than as a cost-per-beat ratio matters: VO2/HR is
+# not constant across intensities (HR has a resting intercept), so a ratio would
+# read an easier walk as lost fitness. The reserve form is intensity-invariant in
+# principle. It is its own channel with its own ratified baseline: the
+# equation's personal bias (handrails, economy, the machine's grade calibration)
+# is constant for one person and cancels against that baseline.
+#
+# Which walks count is decided by the information the session carries:
+#   * a TREADMILL walk: the distance the machine reported (GymKit:
+#     HKFitnessMachineDuration metadata, or a climb on an indoor walk, which the
+#     watch cannot measure alone) or a manual distance; the grade from a logged
+#     manual incline, else the machine's climb ÷ distance. Apple's wrist-motion
+#     distance for an indoor walk is not a length; an unlogged incline is
+#     unknown, never flat.
+#   * OUTDOOR walks are excluded, on evidence: on real data, flat outdoor walks
+#     read far lower than treadmill walks taken in the same weeks — average
+#     outdoor speed includes stops, the grade of a route is unknown, and at an
+#     easy flat pace the heart-rate reserve fraction is small enough for HR noise
+#     to dominate. Pooling them would move the index by walk type. Outdoor walks
+#     already reach the model through the watch's own VO2max estimate.
+#   * the ACSM walking range (50-100 m/min, grade 0-20%), the steady-aerobic gate
+#     (≥20 min, ≥70% of classified time in Z1–Z2), and a heart-rate reserve
+#     fraction of 0.30-0.90: below that, HR noise dominates the small reserve.
+# ---------------------------------------------------------------------------
+
+# [LITERATURE PRIOR] ACSM walking equation validity range (≈1.9–3.7 mph, ≤20%).
+WALK_ACSM_MIN_SPEED_M_MIN = 50.0
+WALK_ACSM_MAX_SPEED_M_MIN = 100.0
+WALK_MAX_GRADE = 0.20
+# [CHOSEN THRESHOLD] Heart-rate-reserve fraction where the reserve method is usable.
+WALK_HRR_FRAC_MIN = 0.30
+WALK_HRR_FRAC_MAX = 0.90
+
+
+def is_walk_modality(workout_type: str | None) -> bool:
+    """Walking proper. Hiking is left out: terrain, packs and stops make its
+    workload unknowable from distance and climb."""
+    return bool(workout_type) and "walk" in workout_type.lower()
+
+
+def _raw_qty(raw: dict | None, *path: str) -> float | None:
+    node = raw or {}
+    for key in path:
+        node = node.get(key) if isinstance(node, dict) else None
+    if isinstance(node, dict):
+        node = node.get("qty")
+    try:
+        return float(node) if node is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def treadmill_walk_workload(workout: dict) -> tuple[float, float, str] | None:
+    """(speed m/min, grade fraction, distance source) for a treadmill walk whose
+    workload is known, or None. See the v7 block above for every rule."""
+    if not is_walk_modality(workout.get("type")):
+        return None
+    raw = workout.get("raw") or {}
+    if not (is_indoor_modality(workout.get("type")) or raw.get("isIndoor") is True):
+        return None
+    climb = _raw_qty(raw, "elevationUp")
+    machine_s = _raw_qty(raw, "metadata", "HKFitnessMachineDuration")
+    machine = bool(machine_s) or (climb or 0) > 0
+    manual_distance = workout.get("manual_distance_m") or None
+    manual_incline = workout.get("manual_incline_pct")
+
+    if manual_distance is not None:
+        distance, source = float(manual_distance), "manual"
+    elif machine and workout.get("distance_m"):
+        distance, source = float(workout["distance_m"]), "treadmill"
+    else:
+        return None
+    if distance <= 0:
+        return None
+    if manual_incline is not None:
+        grade = float(manual_incline) / 100.0
+    elif machine and climb is not None:
+        grade = climb / distance
+    else:
+        return None
+    if not 0.0 <= grade <= WALK_MAX_GRADE:
+        return None
+    seconds = machine_s if (machine_s and source == "treadmill") else workout.get("duration_s")
+    if not seconds:
+        return None
+    speed = distance / (float(seconds) / 60.0)
+    if not WALK_ACSM_MIN_SPEED_M_MIN <= speed <= WALK_ACSM_MAX_SPEED_M_MIN:
+        return None
+    return speed, grade, source
+
+
+def acsm_walking_vo2(speed_m_min: float, grade: float) -> float:
+    """Metabolic cost of walking (ml/kg/min), ACSM walking equation."""
+    return 0.1 * speed_m_min + 1.8 * speed_m_min * grade + 3.5
+
+
+def walk_vo2max_estimate(
+    workout: dict, avg_hr: float | None, rhr: float | None, hr_max: float | None
+) -> float | None:
+    """VO2max (ml/kg/min) estimated from one steady treadmill walk, or None when
+    its workload is unknown or its heart-rate reserve fraction is out of range."""
+    if not avg_hr or not rhr or not hr_max or hr_max <= rhr:
+        return None
+    load = treadmill_walk_workload(workout)
+    if load is None:
+        return None
+    hrr_frac = (float(avg_hr) - float(rhr)) / (float(hr_max) - float(rhr))
+    if not WALK_HRR_FRAC_MIN <= hrr_frac <= WALK_HRR_FRAC_MAX:
+        return None
+    speed, grade, _ = load
+    return 3.5 + (acsm_walking_vo2(speed, grade) - 3.5) / hrr_frac
+
+
+def steady_aerobic(tiz: dict[int, int], duration_s: float | None) -> bool:
+    """The efficiency channels' shared gate: ≥20 min and ≥70% of classified time
+    in Z1–Z2."""
+    if not duration_s or duration_s < 20 * 60:
+        return False
+    total = sum(tiz.values())
+    return total > 0 and (tiz.get(1, 0) + tiz.get(2, 0)) / total >= 0.70
+
+
 def treadmill_incline_ok(
     incline_pct: float | None,
     flat_max_pct: float = TREADMILL_FLAT_INCLINE_PCT_MAX,
@@ -698,6 +830,13 @@ Z2_ROW_EF_VARIANCE = 49.0
 #   it is a different economy from the outdoor run channel (hence its OWN baseline,
 #   never run_ef's). CV ≈ 5% → sd ≈ (0.05/0.6)·70 ≈ 5.8 pts → var ≈ 34.
 Z2_TREADMILL_EF_VARIANCE = 34.0
+# [EMPIRICAL PRIOR] TREADMILL-WALK VO2max (v7), ml/kg/min. A run of incline
+#   walks taken in one fitness state scatters with an SD of ~3 ml/kg/min — HR
+#   day-to-day noise, handrails and pacing. The elevation map spans the ratified
+#   detrained baseline to the top anchor (anchor_vo2_100 = 62), about 25 ml/kg/min
+#   for a detrained adult, ≈ 2.8 D-points per ml/kg/min, so sd ≈ 8 pts → var 64:
+#   above the bike/run EF channels (22), well below the watch VO2max (196).
+Z2_WALK_VO2_VARIANCE = 64.0
 # [LITERATURE PRIOR] watch VO2max: Lambe 2025 LoA ≈ ±12 ml/kg/min → sd ≈ 6 ml;
 #   elevation slope ≈ C_D/(62−32) ≈ 2.33 pts per ml → sd ≈ 14 pts → var ≈ 196.
 #   (EF:VO2 var ratio ≈ 1:9 — the same RATIO as the old relative weights; only

@@ -31,10 +31,12 @@ from metrics.models import (
     hrr60,
     is_ambulatory_modality,
     is_cycling_modality,
+    is_walk_modality,
     power_ef,
     rolling_median,
     samples_within_manual_end,
     sedentary_ambient_baseline,
+    steady_aerobic,
     swim_active_ef,
     swim_active_hr_drift_pct,
     swim_ef_eligibility,
@@ -42,6 +44,7 @@ from metrics.models import (
     time_in_zones,
     trimp_edwards,
     truncate_workout_at_manual_end,
+    walk_vo2max_estimate,
     z2_trimp_from_zones,
     zone_bounds,
 )
@@ -54,7 +57,7 @@ RECOMPUTE_DAYS = 60
 # baseline in zone2_fitness_params and its own variance; they are never pooled.
 # `bike_power_ef` is watts per beat — a different UNIT from the four m/min-per-
 # beat channels — which is why it can never share one of their baselines.
-EF_CHANNELS = ("run_ef", "bike_ef", "treadmill_ef", "row_ef", "bike_power_ef")
+EF_CHANNELS = ("run_ef", "bike_ef", "treadmill_ef", "row_ef", "bike_power_ef", "walk_vo2")
 
 # weekly_min_sessions goal keys -> workout-type substring matching, mirroring
 # the desktop app's modality matcher (app/src/renderer/src/lib/modality.ts).
@@ -370,6 +373,13 @@ def run(full: bool, skip_insights: bool = False) -> None:
                 drift = hr_drift_pct(samples)
             if is_cycling_modality(w["type"]):
                 power_efficiency = power_ef(w.get("manual_avg_watts"), w["avg_hr"])
+        # v7: a steady treadmill walk with a known distance and grade estimates
+        # VO2max (ml/kg/min) through heart-rate reserve. Its own unit, its own column.
+        walk_vo2max = (
+            walk_vo2max_estimate(w, w["avg_hr"], rhr_recent_for(day, rhr_by_date), hr_max)
+            if is_walk_modality(w["type"]) and steady_aerobic(tiz, w["duration_s"])
+            else None
+        )
         computed_rows.append(
             {
                 "workout_id": w["id"],
@@ -377,6 +387,7 @@ def run(full: bool, skip_insights: bool = False) -> None:
                 "trimp": round(trimp_edwards(tiz), 2),
                 "ef": efficiency,
                 "power_ef": power_efficiency,
+                "walk_vo2max": round(walk_vo2max, 2) if walk_vo2max is not None else None,
                 "decoupling_pct": drift,
                 # hrr60 deliberately gets full_samples, not the truncated
                 # `samples` — see its docstring: it looks for a recovery
@@ -1305,6 +1316,7 @@ def run_zone2_fitness(
     bike_ef_variance = param("bike_ef_variance", models.Z2_BIKE_EF_VARIANCE)
     treadmill_ef_variance = param("treadmill_ef_variance", models.Z2_TREADMILL_EF_VARIANCE)
     row_ef_variance = param("row_ef_variance", models.Z2_ROW_EF_VARIANCE)
+    walk_vo2_variance = param("walk_vo2_variance", models.Z2_WALK_VO2_VARIANCE)
     bike_power_ef_variance = param(
         "bike_power_ef_variance", models.Z2_BIKE_POWER_EF_VARIANCE
     )
@@ -1520,6 +1532,9 @@ def run_zone2_fitness(
     treadmill_ef_obs: list[tuple[date, float]] = []
     row_ef_obs: list[tuple[date, float]] = []
     bike_power_ef_obs: list[tuple[date, float]] = []
+    # v7: walk_vo2, VO2max (ml/kg/min) estimated from steady treadmill walks,
+    # read from computed_workout.walk_vo2max (its own unit, never `ef`).
+    walk_vo2_obs: list[tuple[date, float]] = []
     for wk in all_workouts:
         perf = perf_by_id.get(wk["id"])
         if not perf:
@@ -1541,7 +1556,9 @@ def run_zone2_fitness(
                 row_ef_obs.append((wday, value))
         if perf.get("power_ef") is not None and models.is_cycling_modality(wtype):
             bike_power_ef_obs.append((wday, float(perf["power_ef"])))
-    for obs in (bike_ef_obs, run_ef_obs, treadmill_ef_obs, row_ef_obs, bike_power_ef_obs):
+        if perf.get("walk_vo2max") is not None and models.is_walk_modality(wtype):
+            walk_vo2_obs.append((wday, float(perf["walk_vo2max"])))
+    for obs in (bike_ef_obs, run_ef_obs, treadmill_ef_obs, row_ef_obs, bike_power_ef_obs, walk_vo2_obs):
         obs.sort()
 
     # Raw per-date RHR / VO2max for personal detrained extremes (trailing ~180d).
@@ -1606,6 +1623,8 @@ def run_zone2_fitness(
     treadmill_ef_personal_baseline = param("treadmill_ef_baseline", None)
     row_ef_personal_baseline = param("row_ef_baseline", None)
     bike_power_ef_personal_baseline = param("bike_power_ef_baseline", None)
+    # v7 treadmill-walk channel: same ratification rule (migration 20261212120000).
+    walk_vo2_personal_baseline = param("walk_vo2max_baseline", None)
 
     # valid-day counts ratchet too (widen-only) so the personal baseline's weight
     # never falls back toward the population prior once a season of data exists.
@@ -1660,6 +1679,9 @@ def run_zone2_fitness(
         if bike_power_ef_personal_baseline
         else None
     )
+    # The walk channel is in VO2max units, so it shares the watch channel's top
+    # anchor (anchor_vo2_100) — never a baseline × ef_top_factor.
+    walk_vo2_top = vo2_top if walk_vo2_personal_baseline else None
 
     # Last-known observation per signal ON OR BEFORE each day (None before the first).
     rhr_latest_t = causal_latest(rhr_series, days)
@@ -1669,6 +1691,7 @@ def run_zone2_fitness(
     treadmill_latest_t = causal_latest(treadmill_ef_obs, days)
     row_latest_t = causal_latest(row_ef_obs, days)
     bike_power_latest_t = causal_latest(bike_power_ef_obs, days)
+    walk_latest_t = causal_latest(walk_vo2_obs, days)
 
     # ---- the LEVEL fusion (v4 redesign) — absolute D-space variances, each ×
     # per-day staleness inflation (documented derivations at the constants in
@@ -1736,6 +1759,13 @@ def run_zone2_fitness(
                 bike_power_ef_personal_baseline,
                 bike_power_ef_top_amateur,
                 bike_power_ef_variance,
+            ),
+            (
+                "walk_vo2",
+                walk_latest_t,
+                walk_vo2_personal_baseline,
+                walk_vo2_top,
+                walk_vo2_variance,
             ),
         ):
             obs = latest[i]
