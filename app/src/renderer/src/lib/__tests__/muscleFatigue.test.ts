@@ -13,6 +13,7 @@ import {
   isometricReferenceSeconds,
   isoJointOf,
   setRepEquivalents,
+  unrecordedLoad,
   fatigueStatus,
   MUSCLE_FATIGUE_PARAMS,
   type MuscleFatigueInput,
@@ -1722,5 +1723,68 @@ describe('muscle vocabulary completeness', () => {
     expect(MUSCLES).toContain('serratus')
     expect(GROUP_MEMBERSHIP.shoulders['rotator cuff']).toBe(1)
     expect(MUSCLE_ISO_JOINT['rotator cuff']).toBe('shoulder')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// A blank weight on an external-load exercise is the user's usual weight for
+// it, not a flat 40 kg. Against a 5 kg norm the old proxy read as an 8x set and
+// pegged a small muscle at 100% from a few ordinary sets.
+// ---------------------------------------------------------------------------
+
+describe('unrecorded external load', () => {
+  const CUFF = exercise({
+    id: 'cuff',
+    name: 'Cable External Rotation',
+    body_part: 'shoulders',
+    primary_muscles: ['rotator cuff'],
+    secondary_muscles: [],
+    equipment: 'cable',
+    mechanics: 'isolation',
+    movement_pattern: 'rotation'
+  })
+  const history = (): GymSession[] =>
+    ['2026-06-20', '2026-06-27', '2026-07-04', '2026-07-09'].map((day) =>
+      session(`${day}T09:00:00.000Z`, [
+        set({ exercise_id: 'cuff', reps: 12, weight_kg: 5 }),
+        set({ exercise_id: 'cuff', reps: 12, weight_kg: 5 })
+      ])
+    )
+  const cuffFatigue = (finalWeight: number | null, sessions = history()): number => {
+    const res = computeMuscleFatigue(
+      baseInput({
+        sessions: [
+          ...sessions,
+          session('2026-07-12T09:00:00.000Z', [
+            set({ exercise_id: 'cuff', reps: 12, weight_kg: finalWeight }),
+            set({ exercise_id: 'cuff', reps: 12, weight_kg: finalWeight })
+          ])
+        ],
+        exercisesById: mapOf(CUFF),
+        asOf: new Date('2026-07-12T20:00:00.000Z')
+      })
+    )
+    return muscleDetail(groupBy(res, 'shoulders'), 'rotator cuff').fatigue
+  }
+
+  it('reads a forgotten weight as an ordinary set at the usual load', () => {
+    expect(cuffFatigue(null)).toBeCloseTo(cuffFatigue(5), 6)
+  })
+
+  it('still reads a genuinely heavier logged set as harder', () => {
+    expect(cuffFatigue(10)).toBeGreaterThan(cuffFatigue(null))
+  })
+
+  it('stays well clear of saturation for an ordinary session logged blank', () => {
+    expect(cuffFatigue(null)).toBeLessThan(0.5)
+  })
+
+  it('uses the most recent logged weights, then any, then the proxy', () => {
+    const old = Array.from({ length: 6 }, () => ({ dayKey: '2026-05-01', weightKg: 20 }))
+    const recent = Array.from({ length: 6 }, () => ({ dayKey: '2026-07-01', weightKg: 8 }))
+    expect(unrecordedLoad([...old, ...recent], '2026-07-12')).toBe(8)
+    expect(unrecordedLoad(recent, '2026-06-01')).toBe(8) // only later weights exist
+    expect(unrecordedLoad([], '2026-07-12')).toBe(MUSCLE_FATIGUE_PARAMS.bwProxy)
+    expect(unrecordedLoad(undefined, '2026-07-12')).toBe(MUSCLE_FATIGUE_PARAMS.bwProxy)
   })
 })

@@ -30,6 +30,7 @@ train?" vs "what's recovered enough to train today?").
 | Input | Source | Notes |
 | --- | --- | --- |
 | Sets: reps, weight_kg, is_warmup, is_eccentric, exercise_id | `gym_sets` (via `useGymData`) | warmups excluded from volume + stimulus; explicitly eccentric working sets get the conservative fatigue multiplier |
+| Blank weight_kg | `gym_sets.weight_kg` null | bodyweight-bearing exercise (`equipment='bodyweight'`): body mass only. External-load exercise: the user's typical logged weight for it (median of its last 6 logged sets), and `BW_PROXY` only when the exercise has never had a weight logged. A flat proxy against a light norm (5 kg) read as an 8× set and pegged a small muscle at 100% |
 | Exercise → muscles | `exercises.primary_muscles` / `secondary_muscles` (23-muscle vocab) | primary weight 1.0, secondary 0.5 (matches `muscleSetVolume`) |
 | Exercise → group | `exercises.body_part` (6 groups) + the §4 muscle→group map | |
 | rpe | `gym_sets.rpe` (nullable, usually null) | reserved for a later refinement; v1 works without it |
@@ -183,7 +184,7 @@ its muscles. A few muscles split across two groups (fractional membership):
 | `k_cardio` | conservative start | **MARKED PRIOR** — no literature scalar; personalizable |
 | `eccentricStimulusMultiplier` | 1.25 | **MARKED PRIOR** — conservative lifting-specific magnitude; tunable after personal calibration |
 | `τ0` recovery base ≈ 2.5 d | | **MARKED PRIOR** — no per-muscle recovery number in the library |
-| `τ_cap` ≈ 35 d, `κ_h`, `r0`, `κ_scale`, `BW_PROXY`, 10-rep set normalization, 6-set cold-start capacity | | model tuning constants; sensible defaults, documented, personalize later |
+| `τ_cap` ≈ 35 d, `κ_h`, `r0`, `κ_scale`, `BW_PROXY` (last-resort blank-weight load), 10-rep set normalization, 6-set cold-start capacity | | model tuning constants; sensible defaults, documented, personalize later |
 
 All marked priors live in one `MUSCLE_FATIGUE_PARAMS` object (single source of truth, like
 `zone2_fitness_params`) so they are tunable and auditable, never scattered as magic numbers.

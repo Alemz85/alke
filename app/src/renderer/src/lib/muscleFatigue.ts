@@ -193,7 +193,15 @@ export const MUSCLE_FATIGUE_PARAMS = {
   // unrecorded) — the load is genuinely unknown, so a neutral proxy stands in.
   // Bodyweight-BEARING exercises (equipment='bodyweight') do NOT use this: their
   // effective load is the user's own body mass + any added weight (see setLoad).
+  // Only the LAST resort now: a blank weight on an external-load exercise first
+  // stands in for the user's own typical logged weight for it (see
+  // unrecordedLoad). A flat 40 kg against a 5 kg norm read as an 8× set and,
+  // with the hardness term on top, deposited ~30 normal sets' worth into a small
+  // muscle — a pegged-at-100% tibialis from three ordinary heel-walk sets.
   bwProxy: 40, // tuning
+  // How many of the exercise's most recent logged weights form the typical load
+  // that a blank weight stands in for.
+  unrecordedLoadSets: 6,
   // Population fallback body mass (kg), used ONLY to resolve the effective load
   // of a bodyweight-bearing set when the user has no dated body-mass reading at
   // all. The user's own dated series is used per session date whenever present,
@@ -636,9 +644,35 @@ export function setRepEquivalents(
   return s.reps ?? 0
 }
 
-function setLoad(s: GymSet, ex: Exercise | undefined, bodyWeightKg: number): number {
+function setLoad(
+  s: GymSet,
+  ex: Exercise | undefined,
+  bodyWeightKg: number,
+  unrecordedKg: number = MUSCLE_FATIGUE_PARAMS.bwProxy
+): number {
   if (isBodyweightBearing(ex)) return bodyWeightKg + (s.weight_kg ?? 0)
-  return s.weight_kg == null ? MUSCLE_FATIGUE_PARAMS.bwProxy : s.weight_kg
+  return s.weight_kg == null ? unrecordedKg : s.weight_kg
+}
+
+/**
+ * What a blank weight on an EXTERNAL-load exercise stands in for: the user's
+ * own typical logged weight for that exercise — the median of its most recent
+ * logged sets on or before `dayKey`, else of any logged set (a first session
+ * logged blank, weights filled in later) — and only when the exercise has no
+ * logged weight at all, the neutral BW_PROXY. A forgotten number then reads as
+ * an ordinary set at the usual load, which is what it almost always was,
+ * instead of as a set many times heavier than the user's norm.
+ */
+export function unrecordedLoad(
+  weights: { dayKey: string; weightKg: number }[] | undefined,
+  dayKey: string
+): number {
+  const P = MUSCLE_FATIGUE_PARAMS
+  if (!weights || weights.length === 0) return P.bwProxy
+  const sorted = [...weights].sort((a, b) => (a.dayKey < b.dayKey ? -1 : a.dayKey > b.dayKey ? 1 : 0))
+  const prior = sorted.filter((w) => w.dayKey <= dayKey)
+  const pool = (prior.length > 0 ? prior : sorted).slice(-P.unrecordedLoadSets).map((w) => w.weightKg)
+  return median(pool) ?? P.bwProxy
 }
 
 /**
@@ -808,12 +842,8 @@ function buildDailyStimulus(input: MuscleFatigueInput): {
   const exerciseHolds = new Map<string, { dayKey: string; seconds: number }[]>()
   for (const sess of sessions) {
     const dayKey = localDateKey(sess.performed_at, timezone)
-    const bodyWeight = resolveBodyWeight(input.bodyWeightSeries, dayKey)
     for (const set of sess.sets) {
       if (set.is_warmup) continue
-      const arr = exerciseLoads.get(set.exercise_id) ?? []
-      arr.push({ dayKey, load: setLoad(set, exercisesById.get(set.exercise_id), bodyWeight) })
-      exerciseLoads.set(set.exercise_id, arr)
       if (set.weight_kg != null) {
         const warr = exerciseWeights.get(set.exercise_id) ?? []
         warr.push({ dayKey, weightKg: set.weight_kg })
@@ -824,6 +854,19 @@ function buildDailyStimulus(input: MuscleFatigueInput): {
         harr.push({ dayKey, seconds: set.duration_s })
         exerciseHolds.set(set.exercise_id, harr)
       }
+    }
+  }
+  // Effective loads need the logged-weight history first: a blank weight on an
+  // external-load exercise resolves to the user's typical weight for it.
+  for (const sess of sessions) {
+    const dayKey = localDateKey(sess.performed_at, timezone)
+    const bodyWeight = resolveBodyWeight(input.bodyWeightSeries, dayKey)
+    for (const set of sess.sets) {
+      if (set.is_warmup) continue
+      const arr = exerciseLoads.get(set.exercise_id) ?? []
+      const fallback = unrecordedLoad(exerciseWeights.get(set.exercise_id), dayKey)
+      arr.push({ dayKey, load: setLoad(set, exercisesById.get(set.exercise_id), bodyWeight, fallback) })
+      exerciseLoads.set(set.exercise_id, arr)
     }
   }
 
@@ -848,7 +891,7 @@ function buildDailyStimulus(input: MuscleFatigueInput): {
         : undefined
       const reps = setRepEquivalents(set, holdReference)
       if (reps <= 0) continue
-      const load = setLoad(set, ex, bodyWeight)
+      const load = setLoad(set, ex, bodyWeight, unrecordedLoad(exerciseWeights.get(set.exercise_id), dayKey))
 
       // relIntensity = load / ref30 (this set's weight vs the user's recent norm).
       const ref = buildRef30(exerciseLoads.get(set.exercise_id) ?? [], dayKey)
