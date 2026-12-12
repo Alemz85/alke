@@ -13,7 +13,7 @@ import { monthCells, monthStats, yearStats } from '../habits'
 function habit(overrides: Partial<RecoveryPlanItem> & { id: string }): RecoveryPlanItem {
   return {
     injury_id: null,
-    name: 'Stretching',
+    name: 'Morning mobility',
     kind: 'habit',
     weekly_target: 4,
     green_min: null,

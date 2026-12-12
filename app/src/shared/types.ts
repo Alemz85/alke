@@ -410,7 +410,8 @@ export interface RecoveryPlanItem {
   // one is current (active). See habitVersionState in lib/habits.ts.
   family_id?: string | null
   version?: number
-  // An upcoming version's lock: `weeks` finished weeks in a row with at least
+  // An upcoming version's lock: `weeks` weeks in a row (the current week counts
+  // once it has reached the minimum; an unfinished one never breaks a run) with at least
   // `min_per_week` ticked days (across the family) before it can be started.
   unlock_rule?: HabitUnlockRule | null
   // The day this version became current; null for an original v1.

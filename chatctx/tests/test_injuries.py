@@ -1123,10 +1123,10 @@ def test_habits_lists_this_weeks_days(monkeypatch, capsys):
 
 # ── habit versions ────────────────────────────────────────────────────────────
 
-V1 = {"id": "v1", "name": "Stretching", "weekly_target": 4, "note": "stage 1", "active": True,
+V1 = {"id": "v1", "name": "Morning mobility", "weekly_target": 5, "note": "stage 1", "active": True,
       "family_id": None, "version": 1, "started_on": None, "steps": [{"name": "Hold", "duration_seconds": 30}],
       "exercise_id": "ex-1", "unlock_rule": None}
-V2 = {"id": "v2", "name": "Stretching", "weekly_target": 4, "note": "stage 2", "active": False,
+V2 = {"id": "v2", "name": "Morning mobility", "weekly_target": 5, "note": "stage 2", "active": False,
       "family_id": "v1", "version": 2, "started_on": None, "steps": None, "exercise_id": "ex-1",
       "unlock_rule": {"weeks": 2, "min_per_week": 3}}
 
@@ -1150,7 +1150,7 @@ def test_weeks_at_minimum_counts_finished_weeks_and_a_reached_current_week():
 
 def _version_args(**overrides):
     args = {"id": "v1", "name": None, "target": None, "note": "stage 2", "steps_file": None,
-            "exercise": None, "unlock_weeks": 4, "unlock_min": 3, "unlock_note": "and sit in half lotus"}
+            "exercise": None, "unlock_weeks": 6, "unlock_min": 2, "unlock_note": "and touch your toes"}
     args.update(overrides)
     return Namespace(**args)
 
@@ -1169,9 +1169,9 @@ def test_habit_version_creates_a_locked_next_version_in_the_family(monkeypatch, 
     assert patch["body"] == {"family_id": "v1"}  # the original joins its own family
     body = next(kw for m, p, kw in calls if m == "POST")["body"]
     assert body["family_id"] == "v1" and body["version"] == 2 and body["active"] is False
-    assert body["unlock_rule"] == {"weeks": 4, "min_per_week": 3, "note": "and sit in half lotus"}
+    assert body["unlock_rule"] == {"weeks": 6, "min_per_week": 2, "note": "and touch your toes"}
     assert body["steps"] == V1["steps"] and body["exercise_id"] == "ex-1"
-    assert "Stretching v2 (upcoming)" in capsys.readouterr().out
+    assert "Morning mobility v2 (upcoming)" in capsys.readouterr().out
 
 
 def test_habit_version_refuses_a_second_upcoming_version(monkeypatch):
@@ -1211,6 +1211,22 @@ def test_habit_promote_force_skips_the_lock(monkeypatch):
     calls = _habit_requests(monkeypatch, _promote_responses([]), today="2026-07-15")
     injuries.cmd_habit_promote(Namespace(id="v2", force=True))
     assert any(kw["body"].get("active") is True for m, p, kw in calls if m == "PATCH")
+
+
+def test_habit_promote_puts_the_old_version_back_if_the_switch_fails(monkeypatch):
+    base = _promote_responses([])
+
+    def responses(method, path, kwargs):
+        if method == "PATCH" and kwargs["params"]["id"] == "eq.v2":
+            raise SystemExit("request failed (503): invented outage")
+        return base(method, path, kwargs)
+
+    calls = _habit_requests(monkeypatch, responses, today="2026-07-15")
+    with pytest.raises(SystemExit, match="invented outage"):
+        injuries.cmd_habit_promote(Namespace(id="v2", force=True))
+    patches = [(kw["params"]["id"], kw["body"]["active"]) for m, p, kw in calls if m == "PATCH"]
+    # retired, the failed start, then restored: the habit keeps a current version
+    assert patches == [("eq.v1", False), ("eq.v2", True), ("eq.v1", True)]
 
 
 def test_habit_update_writes_steps_and_unlock_rule(monkeypatch, tmp_path):

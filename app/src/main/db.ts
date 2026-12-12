@@ -1263,7 +1263,18 @@ export async function promoteHabitVersion(id: string): Promise<RecoveryPlanItem>
     .is('injury_id', null)
     .select(HABIT_COLUMNS)
     .single()
-  if (error) throw new Error(`promoteHabitVersion: ${error.message}`)
+  if (error) {
+    // The two writes are separate requests. If this one fails, put the retired
+    // version back, or the habit is left with no current version at all.
+    if (current.length > 0) {
+      await supabase
+        .from('recovery_plan_items')
+        .update({ active: true, updated_at: now })
+        .in('id', current)
+        .is('injury_id', null)
+    }
+    throw new Error(`promoteHabitVersion: ${error.message}`)
+  }
   return toHabit(data)
 }
 

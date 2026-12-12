@@ -1412,12 +1412,23 @@ def cmd_habit_promote(args) -> None:
         if progress is not None and not progress[2]:
             sys.exit(f"locked: {progress[0]}/{progress[1]} weeks at {target['unlock_rule']['min_per_week']}+ "
                      "so far (pass --force only if the user asked to start early)")
-    for r in family:
-        if r.get("active"):
-            _request("PATCH", "recovery_plan_items", params={"id": f"eq.{r['id']}", "injury_id": "is.null"},
-                     body={"active": False, "updated_at": "now()"}, prefer="return=minimal")
-    _request("PATCH", "recovery_plan_items", params={"id": f"eq.{target['id']}", "injury_id": "is.null"},
-             body={"active": True, "started_on": today, "updated_at": "now()"}, prefer="return=minimal")
+    retired = [r for r in family if r.get("active")]
+    for r in retired:
+        _request("PATCH", "recovery_plan_items", params={"id": f"eq.{r['id']}", "injury_id": "is.null"},
+                 body={"active": False, "updated_at": "now()"}, prefer="return=minimal")
+    try:
+        _request("PATCH", "recovery_plan_items", params={"id": f"eq.{target['id']}", "injury_id": "is.null"},
+                 body={"active": True, "started_on": today, "updated_at": "now()"}, prefer="return=minimal")
+    except SystemExit:
+        # The two writes are separate requests. If the second fails, put the
+        # retired version back, or the habit is left with no current version.
+        for r in retired:
+            try:
+                _request("PATCH", "recovery_plan_items", params={"id": f"eq.{r['id']}", "injury_id": "is.null"},
+                         body={"active": True, "updated_at": "now()"}, prefer="return=minimal")
+            except SystemExit:
+                pass  # report the original failure; `habit-update --active true` repairs this one
+        raise
     print(f"started {target.get('name')} v{target.get('version')} today ({today})")
 
 
@@ -1594,7 +1605,8 @@ def main() -> None:
                              help="JSON array of structured steps, or 'none' to clear them")
     p_habit_upd.add_argument("--exercise", help="catalog exercise to link (a Gym log of it ticks the habit), or 'none'")
     p_habit_upd.add_argument("--unlock-weeks", dest="unlock_weeks", type=int,
-                             help="upcoming version: finished weeks in a row needed to unlock it")
+                             help="upcoming version: weeks in a row needed to unlock it (the current "
+                                  "week counts once it has reached --unlock-min)")
     p_habit_upd.add_argument("--unlock-min", dest="unlock_min", type=int,
                              help="upcoming version: ticked days a week that count toward --unlock-weeks")
     p_habit_upd.add_argument("--unlock-note", dest="unlock_note",
