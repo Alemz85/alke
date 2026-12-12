@@ -1909,9 +1909,20 @@ def run_zone2_fitness(
         # a fusion that includes the flat prior can never exceed the prior's SD
         posterior_sd = min(fused[1], prior_sd) if fused is not None else prior_sd
         confidence = models.confidence_from_posterior(posterior_sd, prior_sd)
-        half_width = min(1.96 * posterior_sd, models.ZONE2_INDEX_CEILING)  # 95% band
-        band_lo = max(0.0, index - half_width)
-        band_hi = min(models.ZONE2_INDEX_CEILING, index + half_width)
+        half_width = min(1.96 * posterior_sd, models.ZONE2_INDEX_CEILING)  # fusion's 95%
+        # The SHOWN band is drawn around the durable track, which differs from
+        # the fused level by the load-scaling of durable_base_series; that gap
+        # is error the fusion's sd does not carry, so it is added in quadrature
+        # (synthetic validation, docs/zone2-personal-prior-validation.md step 1:
+        # the fusion-only band held the truth 0.80–0.96 of the time while
+        # walking, the widened one 0.93–0.99). Confidence and the "eases"
+        # horizon below stay on the fusion's own sd: they describe what the
+        # model can resolve, not where the drawn line may sit.
+        shown_half_width = models.shown_band_half_width(
+            posterior_sd, durable_base, fused[0] if fused is not None else None
+        )
+        band_lo = max(0.0, index - shown_half_width)
+        band_hi = min(models.ZONE2_INDEX_CEILING, index + shown_half_width)
 
         # ---- v4 "eases" horizon: erosion of the DURABLE BASE (not the fast
         # layer), flagged only once projected loss exceeds the confidence band

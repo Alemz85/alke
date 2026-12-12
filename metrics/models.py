@@ -1901,6 +1901,17 @@ def decay_onset_days(
     return hi
 
 
+def shown_band_half_width(
+    posterior_sd: float, durable_track: float, fused_level: float | None
+) -> float:
+    """95% half-width of the band shown around the index: the fusion's sd plus
+    the gap between the durable track the band is drawn around and the fused
+    level, in quadrature, capped at the index ceiling. With no fused level the
+    gap is unknown and only the fusion's sd counts."""
+    gap = (float(durable_track) - float(fused_level)) if fused_level is not None else 0.0
+    return min(1.96 * math.sqrt(float(posterior_sd) ** 2 + gap * gap), ZONE2_INDEX_CEILING)
+
+
 def durable_erosion_onset_days(
     durable: float,
     floor: float,
