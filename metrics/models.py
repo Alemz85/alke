@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import datetime
+from datetime import date, datetime
 from statistics import median
 
 Sample = tuple[int, float]  # (offset_s, bpm)
@@ -837,6 +837,16 @@ Z2_TREADMILL_EF_VARIANCE = 34.0
 #   for a detrained adult, ≈ 2.8 D-points per ml/kg/min, so sd ≈ 8 pts → var 64:
 #   above the bike/run EF channels (22), well below the watch VO2max (196).
 Z2_WALK_VO2_VARIANCE = 64.0
+# [CHOSEN PRIOR] Treadmill-walk readings are POOLED rather than read one at a
+#   time (pooled_reading): every reading on or before the day, each weighted by
+#   the same staleness rule the fusion already applies (weight halves every
+#   ~31 days), so a single noisy walk no longer swings the level and old
+#   readings fade out on their own. The pooled variance is floored at
+#   variance / 4: walks share confounders that do not average away within a few
+#   weeks (the machine's grade calibration, heat, handrail habit), so ten
+#   readings must not claim ten times the precision. sd floor ≈ 4 pts ≈ 1.5
+#   ml/kg/min, about the standard error of four independent walks.
+Z2_WALK_VO2_MAX_EFFECTIVE_READINGS = 4.0
 # [LITERATURE PRIOR] watch VO2max: Lambe 2025 LoA ≈ ±12 ml/kg/min → sd ≈ 6 ml;
 #   elevation slope ≈ C_D/(62−32) ≈ 2.33 pts per ml → sd ≈ 14 pts → var ≈ 196.
 #   (EF:VO2 var ratio ≈ 1:9 — the same RATIO as the old relative weights; only
@@ -1691,6 +1701,31 @@ def durable_base_series(
         d = floors_d[i] + slope * (load - floors_load[i])
         out.append(max(floors_d[i], min(ceiling, d)))
     return out
+
+
+def pooled_reading(
+    readings: list[tuple[date, float]],
+    day: date,
+    variance: float,
+    max_effective: float,
+    tau_days: float = Z2_SIGNAL_STALENESS_TAU_DAYS,
+) -> tuple[float, float] | None:
+    """(value, variance) of every reading on or before `day`, pooled by inverse
+    variance with each reading's variance inflated by its own age (the
+    staleness rule, staleness_inflated_variance), or None before the first
+    reading. The pooled variance never drops below variance / max_effective.
+    CAUSAL: a reading after `day` never counts."""
+    num = 0.0
+    wsum = 0.0
+    for when, value in readings:
+        if when > day:
+            continue
+        w = 1.0 / staleness_inflated_variance(variance, (day - when).days, tau_days)
+        num += w * float(value)
+        wsum += w
+    if wsum <= 0:
+        return None
+    return num / wsum, max(1.0 / wsum, variance / max(1.0, max_effective))
 
 
 def staleness_inflated_variance(

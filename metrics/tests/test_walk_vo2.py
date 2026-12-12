@@ -147,3 +147,50 @@ def test_ratified_walk_baseline_wakes_only_its_own_channel(monkeypatch):
     assert all(weights[c] == 0.0 for c in ("run_ef", "bike_ef", "treadmill_ef", "row_ef", "bike_power_ef"))
     mid = 250  # inside the training block, while the walk readings are fresh
     assert ratified[mid]["confidence"] > unratified[mid]["confidence"]
+
+
+# ---------------------------------------------------------------------------
+# 4. Pooling: every reading to date, discounted by age, never over-precise
+# ---------------------------------------------------------------------------
+
+from datetime import date as _date, timedelta as _td  # noqa: E402
+
+D0 = _date(2026, 3, 2)
+
+
+def test_pooled_reading_weights_newer_readings_more():
+    readings = [(D0, 38.0), (D0 + _td(days=30), 42.0)]
+    value, variance = models.pooled_reading(readings, D0 + _td(days=30), 64.0, 4.0)
+    w_old = 1 / models.staleness_inflated_variance(64.0, 30)
+    w_new = 1 / 64.0
+    assert value == pytest.approx((38.0 * w_old + 42.0 * w_new) / (w_old + w_new))
+    assert 40.0 < value < 42.0
+    assert variance == pytest.approx(1 / (w_old + w_new))
+
+
+def test_pooled_variance_never_claims_more_than_the_effective_cap():
+    same_day = [(D0, 40.0)] * 10
+    _, variance = models.pooled_reading(same_day, D0, 64.0, 4.0)
+    assert variance == pytest.approx(16.0)  # not 6.4
+
+
+def test_pooled_reading_is_causal():
+    readings = [(D0, 38.0), (D0 + _td(days=5), 60.0)]
+    assert models.pooled_reading(readings, D0 - _td(days=1), 64.0, 4.0) is None
+    value, _ = models.pooled_reading(readings, D0 + _td(days=2), 64.0, 4.0)
+    assert value == pytest.approx(38.0)  # the later reading never reaches back
+
+
+def test_one_noisy_walk_moves_the_pooled_reading_far_less_than_the_latest():
+    steady = [(D0 + _td(days=2 * i), 40.0) for i in range(10)]
+    outlier = steady + [(D0 + _td(days=20), 47.0)]
+    value, _ = models.pooled_reading(outlier, D0 + _td(days=20), 64.0, 4.0)
+    assert value - 40.0 < 1.5  # the latest-only reading would have moved 7
+
+
+def test_the_walk_channel_fuses_the_pooled_variance(monkeypatch):
+    rows = _run_synthetic(monkeypatch, aerobic_type="indoor_walk", with_vo2=False,
+                          params={**BASE_PARAMS, "walk_vo2max_baseline": 41.0})
+    weight = rows[250]["contributing"]["walk_vo2"]
+    # more than one fresh reading's worth (pooled), capped at four readings' worth
+    assert 1 / 64 < weight <= 4 / 64 + 1e-9

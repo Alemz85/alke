@@ -1691,7 +1691,15 @@ def run_zone2_fitness(
     treadmill_latest_t = causal_latest(treadmill_ef_obs, days)
     row_latest_t = causal_latest(row_ef_obs, days)
     bike_power_latest_t = causal_latest(bike_power_ef_obs, days)
-    walk_latest_t = causal_latest(walk_vo2_obs, days)
+    # v7: the walk channel POOLS every reading to date, each discounted by its
+    # own age (models.pooled_reading), instead of reading the latest one alone:
+    # single walks scatter by ~3 ml/kg/min and must not swing the level.
+    walk_pooled_t = [
+        models.pooled_reading(
+            walk_vo2_obs, d, walk_vo2_variance, models.Z2_WALK_VO2_MAX_EFFECTIVE_READINGS
+        )
+        for d in days
+    ] if walk_vo2_personal_baseline else [None] * len(days)
 
     # ---- the LEVEL fusion (v4 redesign) — absolute D-space variances, each ×
     # per-day staleness inflation (documented derivations at the constants in
@@ -1760,13 +1768,6 @@ def run_zone2_fitness(
                 bike_power_ef_top_amateur,
                 bike_power_ef_variance,
             ),
-            (
-                "walk_vo2",
-                walk_latest_t,
-                walk_vo2_personal_baseline,
-                walk_vo2_top,
-                walk_vo2_variance,
-            ),
         ):
             obs = latest[i]
             if obs is None or top is None:
@@ -1776,6 +1777,14 @@ def run_zone2_fitness(
                 continue
             age = (days[i] - obs[0]).days
             out[name] = (elev, models.staleness_inflated_variance(variance, age))
+        pooled = walk_pooled_t[i]
+        if pooled is not None and walk_vo2_top is not None:
+            elev = models.signal_elevation_score(
+                pooled[0], walk_vo2_personal_baseline, walk_vo2_top, ceiling=c_durable
+            )
+            if elev is not None:
+                # staleness is already inside the pooled variance
+                out["walk_vo2"] = (elev, pooled[1])
         obs = vo2_latest_t[i]
         if obs is not None:
             elev = models.signal_elevation_score(obs[1], vo2_baseline, vo2_top, ceiling=c_durable)
