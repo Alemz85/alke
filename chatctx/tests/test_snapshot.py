@@ -272,3 +272,25 @@ def test_a_long_gap_becomes_a_full_refresh(named_queries):
 def test_cli_rejects_a_bad_since(capsys):
     assert snapshot.main(["--since", "yesterday"]) == 2
     assert "not an ISO8601 timestamp" in capsys.readouterr().err
+
+
+def test_an_old_handoff_is_excerpted_and_a_recent_one_quoted(named_queries):
+    old = fixtures()
+    old["handoffs"] = [{"created_at": "2026-03-01T10:00:00+00:00", "mode": "analysis",
+                        "summary": "Invented opening. " + "Invented detail. " * 60,
+                        "open_threads": "Invented thread.", "next_steps": "Invented step."}]
+    text = full(old)
+    assert "Only its opening is quoted; `python3 session.py read` prints all of it." in text
+    assert "**Summary (opening):** Invented opening." in text
+    assert "Invented thread." not in text and "Invented step." not in text
+    handoff = text[text.index("## Last session handoff"):]
+    assert len(handoff) < 700  # the full text would be over 1,100 characters
+
+    recent = fixtures()
+    recent["handoffs"] = [{"created_at": "2026-06-08T10:00:00+00:00", "mode": "analysis",
+                           "summary": "Invented recent summary.", "open_threads": "Invented thread.",
+                           "next_steps": "Invented step."}]
+    text = full(recent)
+    assert "Old: treat it as history" not in text
+    assert "**Summary:** Invented recent summary." in text
+    assert "**Open threads:** Invented thread." in text and "**Next steps:** Invented step." in text

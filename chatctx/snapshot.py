@@ -60,6 +60,7 @@ QUICK_NOTE_CHARS = 40      # shorter notes are one-tap check-ins, grouped rather
 CHECK_WEEKS = 4            # completed weeks of adherence history per plan item
 RESOLVED_RECENT_DAYS = 60
 CATCHUP_MAX_DAYS = 21      # beyond this gap, a catch-up becomes a full refresh
+OLD_HANDOFF_CHARS = 300    # a handoff older than CATCHUP_MAX_DAYS is excerpted, not quoted
 CATCHUP_DAY_ROWS = 14
 QUERY_WORKERS = 8
 
@@ -1040,8 +1041,14 @@ def section_handoff(data: Data, ctx: Ctx, rows: list[dict], title: str) -> list[
         stamp = f"{when.strftime('%a %d %b %Y %H:%M')}, {ago_text(ctx.now - when)} ago" if when else "?"
         lines += [f"## {title} ({stamp}, {h.get('mode')} mode)", ""]
         if when and ctx.now - when > dt.timedelta(days=CATCHUP_MAX_DAYS):
+            # A months-old thread is history, not the state of things: quoted in
+            # full it was a fifth of the snapshot and read as current.
             lines += ["Old: treat it as history, and check anything in it against the current data and what "
-                      "the user says now.", ""]
+                      "the user says now. Only its opening is quoted; `python3 session.py read` prints "
+                      "all of it.", ""]
+            if h.get("summary"):
+                lines += [f"**Summary (opening):** {excerpt(h['summary'], OLD_HANDOFF_CHARS)}", ""]
+            continue
         for key, label in (("summary", "Summary"), ("open_threads", "Open threads"), ("next_steps", "Next steps")):
             if h.get(key):
                 lines.append(f"**{label}:** {h[key].strip()}")
