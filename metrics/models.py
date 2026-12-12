@@ -838,14 +838,18 @@ Z2_TREADMILL_EF_VARIANCE = 34.0
 #   above the bike/run EF channels (22), well below the watch VO2max (196).
 Z2_WALK_VO2_VARIANCE = 64.0
 # [CHOSEN PRIOR] Treadmill-walk readings are POOLED rather than read one at a
-#   time (pooled_reading): every reading on or before the day, each weighted by
-#   the same staleness rule the fusion already applies (weight halves every
-#   ~31 days), so a single noisy walk no longer swings the level and old
-#   readings fade out on their own. The pooled variance is floored at
-#   variance / 4: walks share confounders that do not average away within a few
-#   weeks (the machine's grade calibration, heat, handrail habit), so ten
-#   readings must not claim ten times the precision. sd floor ≈ 4 pts ≈ 1.5
-#   ml/kg/min, about the standard error of four independent walks.
+#   time (pooled_reading): every reading on or before the day, combined oldest
+#   to newest with the fusion's own staleness rule standing for how far the
+#   truth can have moved between readings and since the last one. A single
+#   noisy walk no longer swings the level (a new walk moves it by about a fifth
+#   of the difference at three walks a week), and a pause in walking costs the
+#   same confidence as it does on any other channel, however many walks came
+#   before it. The pooled variance is floored at variance / 4 before the
+#   time since the last walk is added: walks share confounders that do not
+#   average away within a few weeks (the machine's grade calibration, heat,
+#   handrail habit), so ten readings must not claim ten times the precision.
+#   sd floor ≈ 4 pts ≈ 1.5 ml/kg/min, about the standard error of four
+#   independent walks.
 Z2_WALK_VO2_MAX_EFFECTIVE_READINGS = 4.0
 # [LITERATURE PRIOR] watch VO2max: Lambe 2025 LoA ≈ ±12 ml/kg/min → sd ≈ 6 ml;
 #   elevation slope ≈ C_D/(62−32) ≈ 2.33 pts per ml → sd ≈ 14 pts → var ≈ 196.
@@ -1710,22 +1714,51 @@ def pooled_reading(
     max_effective: float,
     tau_days: float = Z2_SIGNAL_STALENESS_TAU_DAYS,
 ) -> tuple[float, float] | None:
-    """(value, variance) of every reading on or before `day`, pooled by inverse
-    variance with each reading's variance inflated by its own age (the
-    staleness rule, staleness_inflated_variance), or None before the first
-    reading. The pooled variance never drops below variance / max_effective.
-    CAUSAL: a reading after `day` never counts."""
-    num = 0.0
-    wsum = 0.0
-    for when, value in readings:
-        if when > day:
-            continue
-        w = 1.0 / staleness_inflated_variance(variance, (day - when).days, tau_days)
-        num += w * float(value)
-        wsum += w
-    if wsum <= 0:
+    """(value, variance) of every reading on or before `day`, combined oldest to
+    newest, or None before the first reading. CAUSAL: a reading after `day`
+    never counts.
+
+    Staleness stands for the truth having moved since a reading was taken, and
+    that movement is SHARED by every reading older than it: it does not average
+    away, however many old readings there are. Inflating each reading's variance
+    by its own age and then averaging treats it as independent noise, so twelve
+    two-month-old walks claimed far more than one (and outvoted fresh walks
+    after a break). The readings are therefore combined as a filter:
+
+      * drift(a) = staleness_inflated_variance(variance, a) − variance is the
+        variance the truth has accumulated over the last `a` days;
+      * between two readings the running variance grows by drift(older age) −
+        drift(newer age), then the newer reading updates it at its own
+        `variance`;
+      * after the last reading the variance grows by drift(its age);
+      * the reported variance never drops below variance / max_effective before
+        that last step (shared confounders: ten walks are not ten independent
+        measurements). The floor limits the precision claimed, not how the
+        readings are weighted, because a bias they all share shifts them equally.
+
+    One reading gives exactly staleness_inflated_variance(variance, age), the
+    rule every other channel follows. Readings taken together give their plain
+    mean. A gap since the last reading costs about the same confidence whether
+    two walks or twenty came before it, and after a gap the new readings
+    outweigh the old."""
+    past = sorted((when, float(value)) for when, value in readings if when <= day)
+    if not past:
         return None
-    return num / wsum, max(1.0 / wsum, variance / max(1.0, max_effective))
+
+    def drift(age_days: int) -> float:
+        return staleness_inflated_variance(variance, age_days, tau_days) - variance
+
+    estimate, running = past[0][1], float(variance)
+    age = (day - past[0][0]).days
+    for when, value in past[1:]:
+        newer_age = (day - when).days
+        running += drift(age) - drift(newer_age)
+        gain = running / (running + variance)
+        estimate += gain * (value - estimate)
+        running *= 1.0 - gain
+        age = newer_age
+    floor = variance / max(1.0, max_effective)
+    return estimate, max(running, floor) + drift(age)
 
 
 def staleness_inflated_variance(

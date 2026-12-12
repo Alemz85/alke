@@ -194,3 +194,58 @@ def test_the_walk_channel_fuses_the_pooled_variance(monkeypatch):
     weight = rows[250]["contributing"]["walk_vo2"]
     # more than one fresh reading's worth (pooled), capped at four readings' worth
     assert 1 / 64 < weight <= 4 / 64 + 1e-9
+
+
+# ---------------------------------------------------------------------------
+# 5. Staleness is shared by the pool: a pause costs confidence whatever the count
+# ---------------------------------------------------------------------------
+
+def _walks(n, every_days=2, value=38.0, start=D0):
+    return [(start + _td(days=every_days * i), value) for i in range(n)]
+
+
+def test_a_single_reading_follows_the_staleness_rule_exactly():
+    _, variance = models.pooled_reading([(D0, 40.0)], D0 + _td(days=60), 64.0, 4.0)
+    assert variance == pytest.approx(models.staleness_inflated_variance(64.0, 60))
+
+
+def test_readings_taken_together_give_their_plain_mean():
+    value, _ = models.pooled_reading([(D0, 36.0), (D0, 40.0), (D0, 44.0), (D0, 41.0)], D0, 64.0, 4.0)
+    assert value == pytest.approx(40.25)
+
+
+def test_a_pause_costs_confidence_however_many_walks_came_before():
+    many, few = _walks(12), _walks(2, start=D0 + _td(days=20))
+    last = many[-1][0]
+    assert few[-1][0] == last
+    for gap in (60, 90, 120):
+        day = last + _td(days=gap)
+        drift = models.staleness_inflated_variance(64.0, gap) - 64.0
+        single = models.staleness_inflated_variance(64.0, gap)
+        _, v_many = models.pooled_reading(many, day, 64.0, 4.0)
+        _, v_few = models.pooled_reading(few, day, 64.0, 4.0)
+        # the time since the last walk is paid in full by both ...
+        assert v_many >= drift and v_few >= drift
+        # ... so twelve old walks buy little over two, and never beat the floor
+        assert 16.0 + drift <= v_many <= v_few <= single
+        assert (v_few - v_many) / v_many < 0.15
+
+
+def test_after_a_break_new_readings_outweigh_the_old():
+    old = _walks(12, value=38.0)
+    back = old[-1][0] + _td(days=60)
+    one, _ = models.pooled_reading(old + [(back, 42.0)], back, 64.0, 4.0)
+    assert one > 40.5  # twelve stale walks no longer outvote a fresh one
+    three = old + [(back + _td(days=2 * i), 42.0) for i in range(3)]
+    value, variance = models.pooled_reading(three, three[-1][0], 64.0, 4.0)
+    assert value > 41.5
+    # the variance claimed covers what is left of the old level
+    assert abs(42.0 - value) < 2 * (variance ** 0.5) / (70 / (62 - 38))
+
+
+def test_the_pooled_variance_only_grows_while_no_walk_arrives():
+    walks = _walks(8)
+    last = walks[-1][0]
+    variances = [models.pooled_reading(walks, last + _td(days=g), 64.0, 4.0)[1] for g in (0, 10, 30, 60, 120)]
+    assert variances == sorted(variances)
+    assert variances[0] == pytest.approx(16.0)

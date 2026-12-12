@@ -1691,9 +1691,10 @@ def run_zone2_fitness(
     treadmill_latest_t = causal_latest(treadmill_ef_obs, days)
     row_latest_t = causal_latest(row_ef_obs, days)
     bike_power_latest_t = causal_latest(bike_power_ef_obs, days)
-    # v7: the walk channel POOLS every reading to date, each discounted by its
-    # own age (models.pooled_reading), instead of reading the latest one alone:
-    # single walks scatter by ~3 ml/kg/min and must not swing the level.
+    # v7: the walk channel POOLS every reading to date (models.pooled_reading)
+    # instead of reading the latest one alone: single walks scatter by ~3
+    # ml/kg/min and must not swing the level. The pooled variance already
+    # carries the time since the last walk, once, for the pool as a whole.
     walk_pooled_t = [
         models.pooled_reading(
             walk_vo2_obs, d, walk_vo2_variance, models.Z2_WALK_VO2_MAX_EFFECTIVE_READINGS
