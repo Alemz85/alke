@@ -68,18 +68,22 @@
   gap: var(--space-md);
 }
 
+/* A habit card follows the template card's anatomy: a padded body (name,
+   an accent line with the target and size, the week's count), then the day
+   toggles, then a quiet footer. Ticks and counts are adherence, so they take
+   the sessions accent, as rehab adherence does in the injury view. */
 .habit-card {
   display: flex;
   flex-direction: column;
-  min-height: 220px;
+  min-height: 224px;
   background: var(--color-surface-elevated);
   border-radius: var(--radius-lg);
-  padding: var(--space-lg) var(--space-lg) var(--space-md);
 }
 
 .habit-card--empty {
   justify-content: center;
   min-height: 0;
+  padding: var(--space-lg);
   background: transparent;
   border: 1px dashed var(--color-hairline);
 }
@@ -92,11 +96,17 @@
   max-width: 44ch;
 }
 
-.habit-card-head {
+.habit-card-body {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-sm);
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-lg) var(--space-lg) 0;
+}
+
+.habit-name-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
 }
 
 .habit-name {
@@ -109,18 +119,34 @@
   color: var(--color-text);
 }
 
-/* Quiet until the card is hovered or a tool has focus, like the injury
-   cards' reorder handle. */
-.habit-card-tools {
-  display: inline-flex;
-  gap: var(--space-xxs);
-  opacity: 0.35;
-  transition: opacity var(--motion-hover);
+.habit-version-pill {
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  padding: 1px 8px;
+  background: var(--color-surface);
+  color: var(--color-text-tertiary);
+  font-size: var(--type-caption-size);
+  font-variant-numeric: tabular-nums;
 }
 
-.habit-card:hover .habit-card-tools,
-.habit-card-tools:focus-within {
-  opacity: 1;
+.habit-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: var(--type-caption-size);
+  color: var(--color-text-tertiary);
+}
+
+.habit-sub > * + *::before {
+  content: '·';
+  margin: 0 6px;
+  color: var(--color-text-tertiary);
+}
+
+.habit-sub-target {
+  color: var(--color-sessions-text);
 }
 
 .habit-icon-btn {
@@ -154,15 +180,18 @@
   outline-offset: var(--focus-ring-offset);
 }
 
+/* With no routine written, the description stands in for it: two lines; the
+   detail view has the rest. */
 .habit-note {
-  margin: var(--space-xxs) 0 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
   font-family: var(--font-body);
   font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line-height);
   color: var(--color-text-tertiary);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--space-xs);
 }
 
 .habit-link {
@@ -182,20 +211,21 @@
   display: flex;
   align-items: baseline;
   gap: var(--space-xs);
-  margin-top: var(--space-md);
+  margin-top: var(--space-sm);
 }
 
 .habit-count {
   font-family: var(--font-display);
   font-size: var(--type-heading-lg-size);
   font-weight: var(--type-heading-lg-weight);
+  letter-spacing: var(--type-heading-lg-letter-spacing);
   line-height: 1;
   color: var(--color-text);
 }
 
-/* Target reached: the aerobic (healthy) accent, always with the digit. */
+/* Target reached: the digit takes the adherence accent. */
 .habit-count--reached {
-  color: var(--color-aerobic-text);
+  color: var(--color-sessions-text);
 }
 
 .habit-count-of {
@@ -205,7 +235,7 @@
 }
 
 .habit-caption {
-  margin: var(--space-xxs) 0 0;
+  margin: 0;
   font-family: var(--font-body);
   font-size: var(--type-caption-size);
   color: var(--color-text-tertiary);
@@ -216,7 +246,7 @@
   grid-template-columns: repeat(7, 1fr);
   gap: var(--space-xxs);
   margin-top: auto;
-  padding-top: var(--space-md);
+  padding: var(--space-md) var(--space-md) var(--space-md);
 }
 
 .habit-day {
@@ -268,9 +298,41 @@
 
 .habit-day--done .habit-day-mark,
 .habit-day--done:hover:not(:disabled) .habit-day-mark {
-  background: var(--color-aerobic);
-  border-color: var(--color-aerobic);
+  background: var(--color-sessions);
+  border-color: var(--color-sessions);
   color: var(--color-text-on-accent);
+}
+
+/* The next version's lock, and its weeks: one segment a week. */
+.habit-next {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  margin-top: var(--space-xxs);
+  font-family: var(--font-body);
+  font-size: var(--type-caption-size);
+  color: var(--color-text-tertiary);
+}
+
+.habit-next > span:first-of-type {
+  white-space: nowrap;
+}
+
+.habit-unlock-steps {
+  display: inline-flex;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.habit-unlock-steps > span {
+  width: 14px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--color-hairline);
+}
+
+.habit-unlock-steps > span.is-done {
+  background: var(--color-sessions);
 }
 
 /* ── add / edit form (takes the card's place in the grid) ─────────────── */
@@ -345,7 +407,7 @@
 
 /* ── opening a habit ──────────────────────────────────────────────────────────
    The whole card opens the habit's detail view (HabitDetailModal); the day
-   toggles, tools and link stop the click. The name is the keyboard route. */
+   toggles and the link stop the click. The name is the keyboard route. */
 
 .habit-card--openable {
   cursor: pointer;
@@ -354,13 +416,6 @@
 
 .habit-card--openable:hover {
   background: var(--color-surface-hover);
-}
-
-.habit-name {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: var(--space-xs);
 }
 
 .habit-name-btn {
@@ -378,30 +433,4 @@
   outline: 2px solid var(--focus-ring-color);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
-}
-
-.habit-version-badge {
-  font-family: var(--font-body);
-  font-size: var(--type-caption-size);
-  font-weight: 400;
-  letter-spacing: 0;
-  color: var(--color-text-tertiary);
-}
-
-/* A long description reads in full in the detail view; the card shows three
-   lines of it. */
-.habit-note-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.habit-next {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xxs);
-  margin: var(--space-xxs) 0 0;
-  font-size: var(--type-caption-size);
-  color: var(--color-text-secondary);
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import { ArrowUpRight, ChevronLeft, ChevronRight, Lock, Pencil, Play } from 'lucide-react'
-import type { PlanItemCheck, RecoveryPlanItem } from '@shared/types'
+import { Archive, ArrowUpRight, ChevronLeft, ChevronRight, Lock, Pencil, Play } from 'lucide-react'
+import type { PlanItemCheck, RecoveryPlanItem, RecoveryPlanStep } from '@shared/types'
 import {
   habitVersion,
   habitVersionState,
@@ -8,7 +8,7 @@ import {
   type HabitVersionState
 } from '@shared/habitVersions'
 import { Dropdown } from '../components/Dropdown'
-import { RecoveryRoutineTable } from '../components/RecoveryPlanDetail'
+import { formatRecoveryStepDose } from '../lib/recoveryPlan'
 import {
   MONTH_LABEL,
   linkHost,
@@ -22,45 +22,61 @@ import './GymView.css'
 import './HabitDetailModal.css'
 
 /**
- * A habit opened from its card, laid out like a template's view: what it is
- * (description and routine), how it has gone (a month calendar with a dot per
- * ticked day, the month's and the last year's figures) and its versions, with
- * the next one's unlock progress. Ticks are counted across every version of
- * the habit, so a new version starts with the history it built on.
+ * A habit opened from its card, built like the template view: a head with the
+ * version switcher and Edit, a row of facts, the description, the routine as
+ * a numbered list, then how it has gone (a month of dots beside the figures)
+ * and, when one exists, the next version with its unlock progress. Ticks are
+ * counted across every version of the habit, so a new version starts with the
+ * history it built on.
  */
 
 const DAY_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S']
 const SHORT_DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+const PREVIEW_STEPS = 4
 
 function fmtDay(ymd: string): string {
   return SHORT_DATE.format(new Date(`${ymd.slice(0, 10)}T00:00:00Z`))
 }
 
-function fmtPerWeek(value: number): string {
+function fmtOne(value: number): string {
   return value.toFixed(1).replace(/\.0$/, '')
 }
 
-function stateLabel(state: HabitVersionState): string {
+function versionLabel(state: HabitVersionState): string {
   return state === 'current' ? 'current' : state === 'upcoming' ? 'locked' : 'retired'
 }
 
-function HabitNote({ note }: { note: string | null }): ReactElement | null {
-  const { text, url } = splitNoteLink(note)
-  if (!text && !url) return null
+function RoutineList({ steps, limit }: { steps: RecoveryPlanStep[]; limit?: number }): ReactElement {
+  const shown = limit != null ? steps.slice(0, limit) : steps
   return (
-    <p className="hd-note">
-      {text}
-      {url && (
-        <a className="habit-link" href={url} target="_blank" rel="noreferrer">
-          {linkHost(url)}
-          <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" />
-        </a>
-      )}
-    </p>
+    <ol className="gym-tv-exercises hd-routine">
+      {shown.map((step, i) => (
+        <li key={`${step.name}-${i}`} className="gym-tv-exercise">
+          <span className="gym-tv-exercise-index tabular-nums">{i + 1}</span>
+          <span className="gym-tv-exercise-main">
+            <span className="gym-tv-exercise-name">{step.name}</span>
+            {step.note && limit == null && <span className="gym-tv-exercise-note">{step.note}</span>}
+          </span>
+          <span className="gym-tv-exercise-target tabular-nums">{formatRecoveryStepDose(step)}</span>
+        </li>
+      ))}
+    </ol>
   )
 }
 
-function MonthCalendar({
+function Stat({ label, value, unit }: { label: string; value: string; unit?: string }): ReactElement {
+  return (
+    <div className="hd-stat">
+      <dt>{label}</dt>
+      <dd>
+        <span className="hd-stat-value tabular-nums">{value}</span>
+        {unit && <span className="hd-stat-unit">{unit}</span>}
+      </dd>
+    </div>
+  )
+}
+
+function History({
   days,
   todayYMD,
   firstDayYMD,
@@ -76,6 +92,7 @@ function MonthCalendar({
   const [year, setYear] = useState(Number(todayYMD.slice(0, 4)))
   const [month, setMonth] = useState(Number(todayYMD.slice(5, 7)))
   const monthKey = `${year}-${month.toString().padStart(2, '0')}`
+  const monthName = MONTH_LABEL.format(new Date(`${monthKey}-01T00:00:00Z`))
   const atLatest = monthKey >= todayYMD.slice(0, 7)
   const atEarliest = firstDayYMD != null && monthKey <= firstDayYMD.slice(0, 7)
   const step = (delta: number): void => {
@@ -84,79 +101,79 @@ function MonthCalendar({
     setMonth((index % 12) + 1)
   }
   const stats = monthStats(days, year, month, todayYMD, target)
-  const cells = monthCells(year, month)
+  const yearly = yearStats(days, todayYMD, target, firstDayYMD)
+  const streak = targetStreakWeeks(days, target, todayYMD)
 
   return (
-    <div className="hd-calendar">
-      <div className="hd-calendar-head">
-        <button
-          type="button"
-          className="habit-icon-btn"
-          aria-label="Previous month"
-          disabled={atEarliest}
-          onClick={() => step(-1)}
-        >
-          <ChevronLeft size={16} strokeWidth={1.75} />
-        </button>
-        <span className="hd-calendar-title">{MONTH_LABEL.format(new Date(`${monthKey}-01T00:00:00Z`))}</span>
-        <button
-          type="button"
-          className="habit-icon-btn"
-          aria-label="Next month"
-          disabled={atLatest}
-          onClick={() => step(1)}
-        >
-          <ChevronRight size={16} strokeWidth={1.75} />
-        </button>
-      </div>
-      <div className="hd-grid" role="grid" aria-label={`Days done in ${MONTH_LABEL.format(new Date(`${monthKey}-01T00:00:00Z`))}`}>
-        {DAY_LABELS.map((label, i) => (
-          <span key={`h${i}`} className="hd-weekday" aria-hidden="true">
-            {label}
-          </span>
-        ))}
-        {cells.map((day, i) => {
-          if (!day) return <span key={`b${i}`} className="hd-cell hd-cell--blank" aria-hidden="true" />
-          const done = days?.has(day) ?? false
-          const future = day > todayYMD
-          const before = firstDayYMD != null && day < firstDayYMD
-          const version = versionStarts.get(day)
-          const label = `${fmtDay(day)}${done ? ', done' : ''}${version ? `, v${version} started` : ''}`
-          return (
-            <span
-              key={day}
-              role="gridcell"
-              aria-label={label}
-              title={version ? `v${version} started` : undefined}
-              className={`hd-cell${done ? ' hd-cell--done' : ''}${day === todayYMD ? ' hd-cell--today' : ''}${future || before ? ' hd-cell--quiet' : ''}${version ? ' hd-cell--version' : ''}`}
+    <div className="hd-history">
+      <div className="hd-calendar">
+        <div className="hd-calendar-head">
+          <span className="hd-calendar-title">{monthName}</span>
+          <span className="hd-calendar-nav">
+            <button
+              type="button"
+              className="habit-icon-btn"
+              aria-label="Previous month"
+              disabled={atEarliest}
+              onClick={() => step(-1)}
             >
-              <span className="hd-cell-num tabular-nums">{Number(day.slice(8, 10))}</span>
-              <span className="hd-dot" aria-hidden="true" />
+              <ChevronLeft size={16} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className="habit-icon-btn"
+              aria-label="Next month"
+              disabled={atLatest}
+              onClick={() => step(1)}
+            >
+              <ChevronRight size={16} strokeWidth={1.75} />
+            </button>
+          </span>
+        </div>
+        <div className="hd-grid" role="grid" aria-label={`Days done in ${monthName}`}>
+          {DAY_LABELS.map((label, i) => (
+            <span key={`h${i}`} className="hd-weekday" aria-hidden="true">
+              {label}
             </span>
-          )
-        })}
+          ))}
+          {monthCells(year, month).map((day, i) => {
+            if (!day) return <span key={`b${i}`} aria-hidden="true" />
+            const done = days?.has(day) ?? false
+            const outside = day > todayYMD || (firstDayYMD != null && day < firstDayYMD)
+            const version = versionStarts.get(day)
+            return (
+              <span
+                key={day}
+                role="gridcell"
+                aria-label={`${fmtDay(day)}${done ? ', done' : ''}${version ? `, v${version} started` : ''}`}
+                title={version ? `v${version} started` : fmtDay(day)}
+                className={`hd-day${done ? ' is-done' : ''}${day === todayYMD ? ' is-today' : ''}${outside ? ' is-outside' : ''}${version ? ' is-version' : ''}`}
+              >
+                <span className="hd-dot" />
+                <span className="hd-day-num tabular-nums">{Number(day.slice(8, 10))}</span>
+              </span>
+            )
+          })}
+        </div>
       </div>
+
       <dl className="hd-stats">
-        <div>
-          <dt>This month</dt>
-          <dd className="tabular-nums">
-            {stats.done} <span>of {stats.elapsed} days</span>
-          </dd>
-        </div>
-        <div>
-          <dt>Per week</dt>
-          <dd className="tabular-nums">
-            {fmtPerWeek(stats.perWeek)} <span>days</span>
-          </dd>
-        </div>
+        <Stat label={monthName.split(' ')[0]} value={`${stats.done}`} unit={`of ${stats.elapsed} days`} />
+        <Stat label="Per week" value={fmtOne(stats.perWeek)} unit="days this month" />
         {target != null && (
-          <div>
-            <dt>Weeks at target</dt>
-            <dd className="tabular-nums">
-              {stats.weeksAtTarget} <span>of {stats.weeksCounted}</span>
-            </dd>
-          </div>
+          <Stat
+            label="Weeks at target"
+            value={stats.weeksCounted > 0 ? `${stats.weeksAtTarget}` : '–'}
+            unit={stats.weeksCounted > 0 ? `of ${stats.weeksCounted} this month` : 'no full week yet'}
+          />
         )}
+        <Stat
+          label="12-month average"
+          value={yearly.weeks > 0 ? fmtOne(yearly.perWeek) : '–'}
+          unit={yearly.weeks > 0 ? `days a week, ${yearly.weeks} week${yearly.weeks === 1 ? '' : 's'}` : 'no full week yet'}
+        />
+        <Stat label="Last 12 months" value={`${yearly.total}`} unit="days done" />
+        <Stat label="Streak" value={`${streak}`} unit={`week${streak === 1 ? '' : 's'} at target`} />
       </dl>
     </div>
   )
@@ -169,6 +186,7 @@ export function HabitDetailModal({
   todayYMD,
   onClose,
   onEdit,
+  onArchive,
   onPromote,
   promotePending,
   promoteError
@@ -179,6 +197,7 @@ export function HabitDetailModal({
   todayYMD: string
   onClose: () => void
   onEdit?: () => void
+  onArchive?: () => void
   onPromote: (id: string) => void
   promotePending: boolean
   promoteError: string | null
@@ -191,37 +210,26 @@ export function HabitDetailModal({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const versions = useMemo(
-    () => [...family].sort((a, b) => habitVersion(a) - habitVersion(b)),
-    [family]
-  )
+  const versions = useMemo(() => [...family].sort((a, b) => habitVersion(a) - habitVersion(b)), [family])
   const current = versions.find((v) => v.active) ?? versions[versions.length - 1]
   const upcoming = versions.find((v) => habitVersionState(v, versions) === 'upcoming') ?? null
   const [shownId, setShownId] = useState(current.id)
   const shown = versions.find((v) => v.id === shownId) ?? current
   const shownState = habitVersionState(shown, versions)
 
-  const target = current.weekly_target
   const firstDay = useMemo(() => {
     const created = versions.map((v) => (v.created_at ?? '').slice(0, 10)).filter(Boolean)
-    const ticked = [...(familyDays ?? [])]
-    const all = [...created, ...ticked].sort()
-    return all[0] ?? null
+    return [...created, ...(familyDays ?? [])].sort()[0] ?? null
   }, [versions, familyDays])
   const versionStarts = useMemo(
     () => new Map(versions.filter((v) => v.started_on).map((v) => [v.started_on!.slice(0, 10), habitVersion(v)])),
     [versions]
   )
-  const ticksByVersion = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const check of checks) counts.set(check.item_id, (counts.get(check.item_id) ?? 0) + 1)
-    return counts
-  }, [checks])
-
-  const year = yearStats(familyDays, todayYMD, target, firstDay)
-  const streak = targetStreakWeeks(familyDays, target, todayYMD)
+  const ticksOnShown = useMemo(() => checks.filter((c) => c.item_id === shown.id).length, [checks, shown.id])
   const progress = upcoming ? unlockProgress(upcoming.unlock_rule, familyDays, todayYMD) : null
   const canStart = upcoming != null && (progress == null || progress.eligible)
+  const steps = shown.steps ?? []
+  const { text, url } = splitNoteLink(shown.note)
 
   const versionOptions = versions.map((v) => {
     const state = habitVersionState(v, versions)
@@ -238,10 +246,7 @@ export function HabitDetailModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="gym-modal-head">
-          <div>
-            <span className="gym-field-label">Habit</span>
-            <h3 className="gym-modal-title">{current.name}</h3>
-          </div>
+          <h3 className="gym-modal-title">{current.name}</h3>
           <div className="gym-tv-head-actions">
             {versions.length > 1 && (
               <Dropdown
@@ -252,7 +257,18 @@ export function HabitDetailModal({
                 align="left"
               />
             )}
-            {onEdit && (
+            {upcoming && canStart && (
+              <button
+                type="button"
+                className="gym-btn gym-tv-lifecycle-btn"
+                disabled={promotePending}
+                onClick={() => onPromote(upcoming.id)}
+              >
+                <Play size={14} strokeWidth={2} />
+                {promotePending ? 'Starting…' : `Start v${habitVersion(upcoming)}`}
+              </button>
+            )}
+            {onEdit && shownState === 'current' && (
               <button type="button" className="gym-btn gym-btn--primary gym-tv-edit" onClick={onEdit}>
                 <Pencil size={14} strokeWidth={2} />
                 Edit
@@ -266,136 +282,123 @@ export function HabitDetailModal({
 
         <div className="gym-modal-body">
           <div className="gym-tv-meta">
-            <span className="gym-tv-chip">
-              v{habitVersion(shown)} · {stateLabel(shownState)}
-              {shown.started_on ? ` since ${fmtDay(shown.started_on)}` : ''}
-            </span>
+            {versions.length > 1 && (
+              <span className="gym-tv-chip">
+                v{habitVersion(shown)} · {versionLabel(shownState)}
+              </span>
+            )}
+            {shownState !== 'upcoming' && (
+              <span className="gym-tv-chip">
+                Since {fmtDay(shown.started_on ?? shown.created_at ?? todayYMD)}
+              </span>
+            )}
             {shown.weekly_target != null && (
               <span className="gym-tv-chip">
                 {shown.weekly_target} day{shown.weekly_target === 1 ? '' : 's'} a week
               </span>
             )}
-            <span className="gym-tv-chip">{familyDays?.size ?? 0} days done in total</span>
-            {streak >= 2 && <span className="gym-tv-chip">{streak} weeks in a row at target</span>}
+            {shownState !== 'upcoming' && (
+              <span className="gym-tv-chip">
+                Done {versions.length > 1 ? ticksOnShown : (familyDays?.size ?? 0)}×
+              </span>
+            )}
+            {steps.length > 0 && (
+              <span className="gym-tv-chip">
+                {steps.length} movement{steps.length === 1 ? '' : 's'}
+              </span>
+            )}
+            {url && (
+              <a className="gym-tv-chip hd-chip-link" href={url} target="_blank" rel="noreferrer">
+                {linkHost(url)}
+                <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" />
+              </a>
+            )}
           </div>
 
-          <HabitNote note={shown.note} />
+          {text && <p className="gym-tv-notes hd-notes">{text}</p>}
+
+          {shownState === 'upcoming' && progress && (
+            <UnlockPanel progress={progress} rule={shown.unlock_rule ?? null} />
+          )}
 
           <h4 className="gym-modal-section-title">Routine</h4>
-          {shown.steps && shown.steps.length > 0 ? (
-            <RecoveryRoutineTable item={shown} />
+          {steps.length > 0 ? (
+            <RoutineList steps={steps} />
           ) : (
             <p className="gym-quicklog-hint">No routine written for this version yet. The chat can add one.</p>
           )}
 
-          <h4 className="gym-modal-section-title">How it&rsquo;s going</h4>
-          <MonthCalendar
-            days={familyDays}
-            todayYMD={todayYMD}
-            firstDayYMD={firstDay}
-            versionStarts={versionStarts}
-            target={target}
-          />
-          <dl className="hd-stats hd-stats--year">
-            <div>
-              <dt>Last 12 months</dt>
-              <dd className="tabular-nums">
-                {fmtPerWeek(year.perWeek)} <span>days a week on average</span>
-              </dd>
-            </div>
-            {year.atTargetShare != null && (
-              <div>
-                <dt>Weeks at target</dt>
-                <dd className="tabular-nums">
-                  {Math.round(year.atTargetShare * 100)}% <span>of {year.weeks}</span>
-                </dd>
-              </div>
-            )}
-            <div>
-              <dt>Days done</dt>
-              <dd className="tabular-nums">
-                {year.total} <span>in the last year</span>
-              </dd>
-            </div>
-          </dl>
+          {shownState !== 'upcoming' && (
+            <>
+              <h4 className="gym-modal-section-title">History</h4>
+              <History
+                days={familyDays}
+                todayYMD={todayYMD}
+                firstDayYMD={firstDay}
+                versionStarts={versionStarts}
+                target={current.weekly_target}
+              />
+            </>
+          )}
 
           {upcoming && shown.id !== upcoming.id && (
             <>
               <h4 className="gym-modal-section-title">Next: v{habitVersion(upcoming)}</h4>
               <div className="hd-next">
-                {progress ? (
-                  <div className="hd-unlock">
-                    <div className="hd-unlock-row">
-                      {!progress.eligible && <Lock size={14} strokeWidth={2} aria-hidden="true" />}
-                      <span>
-                        {progress.eligible
-                          ? 'Unlocked'
-                          : `${progress.done} of ${progress.needed} weeks in a row at ${upcoming.unlock_rule?.min_per_week}+ days`}
-                      </span>
-                    </div>
-                    <div
-                      className="hd-unlock-bar"
-                      role="progressbar"
-                      aria-valuemin={0}
-                      aria-valuemax={progress.needed}
-                      aria-valuenow={progress.done}
-                    >
-                      <span style={{ width: `${(progress.done / progress.needed) * 100}%` }} />
-                    </div>
-                    {upcoming.unlock_rule?.note && (
-                      <p className="hd-unlock-note">And: {upcoming.unlock_rule.note}</p>
-                    )}
-                  </div>
-                ) : (
-                  <p className="hd-unlock-note">No unlock rule: start it whenever you&rsquo;re ready.</p>
+                {progress && <UnlockPanel progress={progress} rule={upcoming.unlock_rule ?? null} />}
+                {upcoming.steps && upcoming.steps.length > 0 && (
+                  <>
+                    <RoutineList steps={upcoming.steps} limit={PREVIEW_STEPS} />
+                    <button type="button" className="hd-more" onClick={() => setShownId(upcoming.id)}>
+                      {upcoming.steps.length > PREVIEW_STEPS
+                        ? `See all ${upcoming.steps.length} movements of v${habitVersion(upcoming)}`
+                        : `See v${habitVersion(upcoming)}`}
+                    </button>
+                  </>
                 )}
-                <HabitNote note={upcoming.note} />
-                {upcoming.steps && upcoming.steps.length > 0 && <RecoveryRoutineTable item={upcoming} />}
-                <div className="hd-next-actions">
-                  <button
-                    type="button"
-                    className="gym-btn gym-btn--primary"
-                    disabled={!canStart || promotePending}
-                    onClick={() => onPromote(upcoming.id)}
-                  >
-                    <Play size={14} strokeWidth={2} aria-hidden="true" />
-                    {promotePending ? 'Starting…' : `Start v${habitVersion(upcoming)}`}
-                  </button>
-                  {!canStart && (
-                    <span className="hd-unlock-note">Ask the chat if you want to start it early.</span>
-                  )}
-                  {promoteError && <span className="hd-error">{promoteError}</span>}
-                </div>
               </div>
             </>
           )}
-
-          {versions.length > 1 && (
-            <>
-              <h4 className="gym-modal-section-title">Versions</h4>
-              <ul className="hd-versions">
-                {versions.map((v) => {
-                  const state = habitVersionState(v, versions)
-                  return (
-                    <li key={v.id} className="hd-version">
-                      <button type="button" className="hd-version-btn" onClick={() => setShownId(v.id)}>
-                        <span className="hd-version-name">v{habitVersion(v)}</span>
-                        <span className="hd-version-meta">
-                          {stateLabel(state)}
-                          {v.started_on ? ` · since ${fmtDay(v.started_on)}` : state === 'upcoming' ? '' : ' · original'}
-                        </span>
-                        <span className="hd-version-count tabular-nums">
-                          {ticksByVersion.get(v.id) ?? 0} days
-                        </span>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            </>
-          )}
+          {promoteError && <p className="hd-error">{promoteError}</p>}
         </div>
+
+        {onArchive && shownState === 'current' && (
+          <div className="gym-tv-footer">
+            <button type="button" className="gym-btn hd-archive" onClick={onArchive}>
+              <Archive size={14} strokeWidth={1.6} aria-hidden="true" />
+              Archive habit
+            </button>
+          </div>
+        )}
       </div>
+    </div>
+  )
+}
+
+function UnlockPanel({
+  progress,
+  rule
+}: {
+  progress: { done: number; needed: number; eligible: boolean }
+  rule: { min_per_week: number; note?: string } | null
+}): ReactElement {
+  return (
+    <div className="hd-unlock">
+      <div className="hd-unlock-head">
+        {!progress.eligible && <Lock size={14} strokeWidth={2} aria-hidden="true" />}
+        <span className="hd-unlock-title">
+          {progress.eligible ? 'Unlocked' : `Unlocks after ${progress.needed} weeks in a row at ${rule?.min_per_week}+ days`}
+        </span>
+        <span className="hd-unlock-count tabular-nums">
+          {progress.done} / {progress.needed}
+        </span>
+      </div>
+      <div className="hd-unlock-weeks" aria-hidden="true">
+        {Array.from({ length: progress.needed }, (_, i) => (
+          <span key={i} className={i < progress.done ? 'is-done' : ''} />
+        ))}
+      </div>
+      {rule?.note && <p className="hd-unlock-note">And when {rule.note}.</p>}
     </div>
   )
 }

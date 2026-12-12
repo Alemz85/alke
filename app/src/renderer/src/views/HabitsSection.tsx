@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
-import { Archive, ArrowUpRight, Check, ChevronLeft, ChevronRight, Lock, Pencil, Plus } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Lock, Plus, Sparkles } from 'lucide-react'
 import type { HabitPatch, NewHabit, PlanItemCheck, RecoveryPlanItem } from '@shared/types'
 import {
   doneDaysByFamily,
@@ -248,8 +248,6 @@ function HabitCard({
   weekStart,
   todayYMD,
   onToggle,
-  onEdit,
-  onArchive,
   onOpen
 }: {
   habit: RecoveryPlanItem
@@ -258,8 +256,6 @@ function HabitCard({
   weekStart: string
   todayYMD: string
   onToggle: (dateYMD: string, done: boolean) => void
-  onEdit: () => void
-  onArchive: () => void
   onOpen: () => void
 }): ReactElement {
   const target = habit.weekly_target ?? 7
@@ -270,9 +266,10 @@ function HabitCard({
   const lastWeek = countInWeek(days, shiftYMD(isoWeekStart(todayYMD), -7))
   const { text, url } = splitNoteLink(habit.note)
   const pendingSave = isOptimisticHabit(habit)
+  const steps = habit.steps ?? []
 
   // A habit added this week with nothing logged before it has no "last week"
-  // to report yet; point at the week browser instead, for backfilling.
+  // to report yet.
   const thisWeekStart = isoWeekStart(todayYMD)
   const isNew =
     (habit.created_at ?? '').slice(0, 10) >= thisWeekStart &&
@@ -288,36 +285,29 @@ function HabitCard({
   let caption: string
   if (!isThisWeek) caption = reached ? 'Target reached' : `${target - count} short of the target`
   else if (streak >= 2) caption = `${streak} weeks in a row at target`
-  else if (isNew) caption = 'New: step back a week to fill in earlier days'
+  else if (isNew) caption = 'Started this week'
   else caption = `Last week ${lastWeek} of ${target}`
 
   return (
     <div className="habit-card habit-card--openable" onClick={onOpen}>
-      <div className="habit-card-head">
-        <h3 className="habit-name">
-          <button type="button" className="habit-name-btn" onClick={stop(onOpen)}>
-            {habit.name}
-          </button>
-          {family.length > 1 && <span className="habit-version-badge">v{habitVersion(habit)}</span>}
-        </h3>
-        <div className="habit-card-tools">
-          <button type="button" className="habit-icon-btn" aria-label={`Edit ${habit.name}`} onClick={stop(onEdit)}>
-            <Pencil size={14} strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            className="habit-icon-btn"
-            aria-label={`Archive ${habit.name}`}
-            onClick={stop(onArchive)}
-          >
-            <Archive size={14} strokeWidth={1.75} />
-          </button>
+      <div className="habit-card-body">
+        <div className="habit-name-row">
+          <h3 className="habit-name">
+            <button type="button" className="habit-name-btn" onClick={stop(onOpen)}>
+              {habit.name}
+            </button>
+          </h3>
+          {family.length > 1 && <span className="habit-version-pill">v{habitVersion(habit)}</span>}
         </div>
-      </div>
-
-      {(text || url) && (
-        <p className="habit-note">
-          {text && <span className="habit-note-text">{text}</span>}
+        <p className="habit-sub">
+          <span className="habit-sub-target">
+            {target} day{target === 1 ? '' : 's'} a week
+          </span>
+          {steps.length > 0 && (
+            <span>
+              {steps.length} movement{steps.length === 1 ? '' : 's'}
+            </span>
+          )}
           {url && (
             <a
               className="habit-link"
@@ -331,25 +321,39 @@ function HabitCard({
             </a>
           )}
         </p>
-      )}
+        {steps.length === 0 && text && <p className="habit-note">{text}</p>}
 
-      <div className="habit-figure">
-        <span className={`habit-count tabular-nums${reached ? ' habit-count--reached' : ''}`}>{count}</span>
-        <span className="habit-count-of">
-          of {target} · {weekLabel(weekStart, todayYMD).toLowerCase()}
-        </span>
+        <div className="habit-figure">
+          <span className={`habit-count tabular-nums${reached ? ' habit-count--reached' : ''}`}>{count}</span>
+          <span className="habit-count-of">
+            of {target} · {weekLabel(weekStart, todayYMD).toLowerCase()}
+          </span>
+        </div>
+        <p className="habit-caption">{caption}</p>
+        {upcoming && (
+          <div className="habit-next">
+            {progress?.eligible ? (
+              <Sparkles size={12} strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <Lock size={12} strokeWidth={2} aria-hidden="true" />
+            )}
+            <span>
+              {progress
+                ? progress.eligible
+                  ? `v${habitVersion(upcoming)} unlocked`
+                  : `v${habitVersion(upcoming)} · ${progress.needed} weeks at ${upcoming.unlock_rule?.min_per_week}+`
+                : `v${habitVersion(upcoming)} ready`}
+            </span>
+            {progress && !progress.eligible && (
+              <span className="habit-unlock-steps" aria-label={`${progress.done} of ${progress.needed} weeks`}>
+                {Array.from({ length: progress.needed }, (_, i) => (
+                  <span key={i} className={i < progress.done ? 'is-done' : ''} />
+                ))}
+              </span>
+            )}
+          </div>
+        )}
       </div>
-      <p className="habit-caption">{caption}</p>
-      {upcoming && (
-        <p className="habit-next">
-          {progress && !progress.eligible && <Lock size={12} strokeWidth={2} aria-hidden="true" />}
-          {progress
-            ? progress.eligible
-              ? `v${habitVersion(upcoming)} unlocked: open to start it`
-              : `v${habitVersion(upcoming)} unlocks after ${progress.needed} weeks at ${upcoming.unlock_rule?.min_per_week}+ (${progress.done} so far)`
-            : `v${habitVersion(upcoming)} ready when you are`}
-        </p>
-      )}
 
       <div className="habit-days" role="group" aria-label={`${habit.name}, days done`}>
         {weekDays(weekStart).map((day) => {
@@ -374,6 +378,7 @@ function HabitCard({
           )
         })}
       </div>
+
     </div>
   )
 }
@@ -473,8 +478,6 @@ export function HabitsSection({ todayYMD }: { todayYMD: string }): ReactElement 
                 weekStart={weekStart}
                 todayYMD={todayYMD}
                 onToggle={(dateYMD, done) => check.mutate({ itemId: habit.id, dateYMD, done })}
-                onEdit={() => setEditingId(habit.id)}
-                onArchive={() => update.mutate({ id: habit.id, patch: { active: false } })}
                 onOpen={() => {
                   promote.reset()
                   setOpenFamilyId(habitFamilyId(habit))
@@ -514,6 +517,11 @@ export function HabitsSection({ todayYMD }: { todayYMD: string }): ReactElement 
           onEdit={() => {
             const current = openFamily.find((v) => v.active)
             if (current) setEditingId(current.id)
+            setOpenFamilyId(null)
+          }}
+          onArchive={() => {
+            const current = openFamily.find((v) => v.active)
+            if (current) update.mutate({ id: current.id, patch: { active: false } })
             setOpenFamilyId(null)
           }}
           onPromote={(id) => promote.mutate(id)}
