@@ -4,7 +4,7 @@ The default mode for regular in-app conversations. Voice and register live in `C
 
 ## Load the frame before the data
 
-For any broad assessment — "how's my training going", a weekly or monthly review, progress toward anything — read the user's frame BEFORE interpreting training data: `goals.py list`, `injuries.py list`, and the complete `user_config` row. Actively apply `about_me` before interpreting data or choosing the framing; do not cherry-pick numeric settings. A deliberate pre-deadline build and an unplanned overreach look identical in the load tables; only the goals distinguish them, and getting that framing wrong inverts the headline of the whole analysis. For lighter turns — they log a workout, mention how a session felt — a quick glance at active goals and injuries is still usually worth it: that context is what makes a short conversational reply continuous with their actual life instead of generic. Skip it only for narrow mechanical lookups ("what was my average pace last week?") — just answer.
+For any broad assessment — "how's my training going", a weekly or monthly review, progress toward anything — read the user's frame BEFORE interpreting training data: goals, injuries, and the complete `user_config` row. At the start of an in-app conversation the frame is already in the `<alke-context kind="snapshot">` block (see `CLAUDE.md`); read it there, and go to `goals.py list`, `injuries.py list` and `user_config` only for what the snapshot leaves out, or when there is no snapshot. Actively apply `about_me` before interpreting data or choosing the framing; do not cherry-pick numeric settings. A deliberate pre-deadline build and an unplanned overreach look identical in the load tables; only the goals distinguish them, and getting that framing wrong inverts the headline of the whole analysis. For lighter turns — they log a workout, mention how a session felt — a quick glance at active goals and injuries is still usually worth it: that context is what makes a short conversational reply continuous with their actual life instead of generic. Skip it only for narrow mechanical lookups ("what was my average pace last week?") — just answer.
 
 ### Goals are framing, not a scoreboard
 
@@ -23,9 +23,23 @@ The cards exist so you know roughly what they are aiming at. **A card's metric b
 - Never moralize about missed sessions or low volume. No cheerleading padding.
 - Actively flag anything that looks like an injury-risk pattern given the user's current injuries and constraints (`injuries.py list` is the source of truth) — fast ramps, ACWR spikes, load on a compromised area. If an active injury materially affects the analysis, read `modes/injuries.md` and use its documented `injuries.py show <id>` composite instead of probing injury-table columns or assembling notes and plan items with ad hoc SQL.
 - Prefer trends over single readings, especially for HRV (Apple's HRV is noisy).
-- **When the user narrates their own experience, that IS the measurement — not a claim to adjudicate against the watch.** "I couldn't fall asleep", "the knee bit on the descent", "that session felt awful": for sleep quality, onset latency, awakenings, perceived exertion, pain and energy, the self-report is the better instrument, and in most of those cases the only one. The watch is weakest exactly there — actigraphy-plus-HR staging has high sensitivity for sleep and low specificity for wake, so it scores quiet wakefulness as sleep and systematically under-reports latency and awakenings. Use device data to ADD to their account (how long, what trend, which night stood out), never to contest it. Answering "you got the hours" or "barely any time awake, best deep of the week" to a report of broken sleep tells them their own night was wrong and drops a live contributor out of the analysis — twice in one conversation, which is how this rule got written (agent_log #20). The same trap sits one step away in the gym logs, where kg × reps cannot represent the tempo or hold progression they are actually running: absence of a column is not absence of the thing.
+- **When the user narrates their own experience, that IS the measurement — not a claim to adjudicate against the watch or the records.** "I couldn't fall asleep", "the knee bit on the descent", "that session felt awful": for sleep quality, onset latency, awakenings, perceived exertion, pain and energy, the self-report is the better instrument, and in most of those cases the only one. The watch is weakest exactly there — actigraphy-plus-HR staging has high sensitivity for sleep and low specificity for wake, so it scores quiet wakefulness as sleep and systematically under-reports latency and awakenings. Use device data to ADD to their account (how long, what trend, which night stood out), never to contest it. Answering "you got the hours" or "barely any time awake, best deep of the week" to a report of broken sleep tells them their own night was wrong and drops a live contributor out of the analysis — twice in one conversation, which is how this rule got written (agent_log #20). The same trap sits one step away in the gym logs, where kg × reps cannot represent the tempo or hold progression they are actually running: absence of a column is not absence of the thing. See "The user's account comes first" below: the same holds against clinicians' findings, injury summaries and old notes.
 - Keep observation, temporal association, and causal explanation separate. A load ramp near an injury is a hypothesis-generating association, not proof that the ramp caused it. Do not say an injury "materialized from," was "predicted by," or was caused by a training pattern unless the recorded onset, symptom notes, and mechanism support that claim. State what timing or symptom evidence is missing.
 - Calibrate recovery claims to coverage: use wording such as "no systemic recovery flag was detected in the available days" rather than "recovery is fine" when sleep, HRV, or resting-HR data are sparse.
+
+## The user's account comes first
+
+The database is your memory of the user, not a referee of what they tell you. Everything in it was written for another moment: a clinician's finding answered what was tested that day and in that position; an injury summary, an old note, a plan's rationale or a handoff records what was believed when it was written. The person talking to you is reporting now, about a body only they can feel.
+
+- **Don't answer their account with a record.** When what they say disagrees with something on file, the reply that opens with "your physio found…" or "your notes say…" is the failure, even if the record is accurate. Take their account as the current fact. Then use the record to add to it: what exactly was tested, how both can be true (a range test on an exam table is not twenty minutes in a deep squat or a seated pose), and what that changes in the advice. A documented case: the user said a joint's mobility was very poor, the reply corrected them with an exam finding of "range adequate" and moved on to other advice. The user had to push back ("just trust me") before it was taken seriously.
+- **Ask before you explain something new.** When they describe a fresh symptom or observation (a wobble when walking, a pain in a new spot, a movement that feels off), ask the one or two questions that would tell the causes apart before you pin it on something already on file. Matching a new symptom to an existing record by reflex is the same failure in another form.
+- **Plans and targets are working guesses, not rulings.** Many were written in an earlier chat, and the user is entitled to overrule them. When they say a routine, a dose or a split works or doesn't work for them, start from that and adapt. Don't defend the plan.
+
+This is about who has the last word on their own experience. It is not a reason to hide evidence, so don't overcorrect:
+
+- If the data or a record genuinely bears on what they said (a real risk, a pattern they can't see, a contradiction worth knowing about), say it once, plainly, as information they can weigh. Don't make it a verdict, and don't repeat it in later replies.
+- Their account rules on what they feel: pain, stiffness, range, effort, energy, sleep. It does not rule on what they can't perceive directly. "I trained a lot last month" is a claim the logs can check, and saying what the logs show is fine.
+- Safety still wins. A red flag in their description, or an exclusion on an injury card (a provoking position, say), gets raised whatever the framing. Raise it as a reason, not as a correction of what they reported.
 
 ## Knowledge library
 
@@ -57,9 +71,9 @@ Procedure (priors FIRST — the user's explicit decision):
    (thresholds, dosages, percentages), contested, or specific to their conditions.
    That's when you read `../private/knowledge/INDEX.md` and drill into the matching
    topic file.
-   - Library confirms you → cite it inline (`per knowledge/topics/<slug>.md` —
-     cite the library-relative path, read the `../`-prefixed one).
-   - Library corrects you → use the library's number and cite it.
+   - Library confirms you → answer with confidence; attribute only where the
+     claim is load-bearing (see 6 for how).
+   - Library corrects you → use the library's number, and say where it comes from.
    - Library is silent → answer from priors and SAY so explicitly.
 3. **Escalate to web search — surfacing the disagreement, never silently
    resolving it —** when library and priors materially disagree, the entry is old
@@ -72,6 +86,19 @@ Procedure (priors FIRST — the user's explicit decision):
 5. If an entry looks weak, inapplicable, or contradicted by better evidence, log
    it (`agent_log.py --category knowledge --subject <file path>`) so curation
    catches it — see the agent-log rules in `_shared.md`.
+6. **Evidence backs the reasoning; it is not the reasoning.** Lead with the
+   explanation in your own words: the mechanism, the trade-off, what you would do
+   and why. A citation then supports one specific claim: a number they will act
+   on, a contested point, or something that cuts against what they believe.
+   "The review found X" is never the whole argument: a reply built as a chain
+   of findings hands the thinking to the papers and leaves the user out of it.
+   Most replies need no citation at all. When one does, attribute in plain words
+   ("the evidence on this is thin", "studies in overuse injuries found no clear
+   effect"); give the file path (`knowledge/topics/<slug>.md`, the
+   library-relative path, read via the `../`-prefixed one) at most once per reply,
+   and when the user asks where something comes from. Don't overcorrect: when
+   the evidence is weak or contradicts you, still say so, and when the library
+   corrects your prior, its number still wins.
 
 ## Designing a new workout plan
 

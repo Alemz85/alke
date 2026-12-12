@@ -18,6 +18,11 @@ The private root is $ALKE_PRIVATE_ROOT (the desktop app sets it), else ../privat
 this directory. Without one, the output is exactly the repo defaults.
 """
 
+# Without this, the `X | None` annotations below are evaluated at import time and
+# crash on macOS's stock /usr/bin/python3 (3.9) — the interpreter the packaged
+# app's chat agent finds first on PATH.
+from __future__ import annotations
+
 import os
 import pathlib
 import sys

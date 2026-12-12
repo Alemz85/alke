@@ -9,6 +9,8 @@ spawns this CLI with SUPABASE_URL / SUPABASE_SERVICE_KEY already in its env,
 since chatctx/.env is never bundled into the packaged app — see
 electron-builder.yml)."""
 
+from __future__ import annotations
+
 import http.client
 import json
 import os
@@ -61,8 +63,16 @@ def load_env() -> dict:
     return env
 
 
-def run_query(sql: str) -> list[dict]:
-    env = load_env()
+class QueryError(RuntimeError):
+    """A read failed: an HTTP error from the database, or the connection kept
+    dying past the retries. The message is one clean line for a transcript."""
+
+
+def fetch_rows(sql: str, env: dict | None = None) -> list[dict]:
+    """The rows for one read-only query, raising QueryError on failure — the
+    library form for other helpers (snapshot.py runs several at once in
+    threads, where the CLI's sys.exit would be the wrong way to fail)."""
+    env = env or load_env()
     url = f"{env['SUPABASE_URL']}/rest/v1/rpc/exec_readonly_sql"
     key = env["SUPABASE_SERVICE_KEY"]
     body = json.dumps({"query": sql.rstrip().rstrip(";")}).encode()
@@ -72,7 +82,10 @@ def run_query(sql: str) -> list[dict]:
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 raw = resp.read()
-            return json.loads(raw)
+            rows = json.loads(raw)
+            if not isinstance(rows, list):
+                raise QueryError(f"query returned {type(rows).__name__}, not rows: {str(rows)[:200]}")
+            return rows
         except urllib.error.HTTPError as e:
             # A real HTTP status: deterministic, so report it rather than retry.
             detail = e.read().decode()
@@ -80,14 +93,22 @@ def run_query(sql: str) -> list[dict]:
                 detail = json.loads(detail).get("message", detail)
             except json.JSONDecodeError:
                 pass
-            sys.exit(f"query failed: {detail}")
+            raise QueryError(f"query failed: {detail}") from None
         except TRANSIENT_ERRORS as e:
             if attempt == RETRY_ATTEMPTS:
                 # A clean one-line error, not a traceback: this prints into a
                 # chat transcript the user reads.
-                sys.exit(f"query failed after {attempt} attempt(s): {type(e).__name__}: {e}")
+                raise QueryError(
+                    f"query failed after {attempt} attempt(s): {type(e).__name__}: {e}") from None
             time.sleep(RETRY_BACKOFF_S * 2 ** (attempt - 1))
-    raise AssertionError("unreachable")  # the loop returns or sys.exits
+    raise AssertionError("unreachable")  # the loop returns or raises
+
+
+def run_query(sql: str) -> list[dict]:
+    try:
+        return fetch_rows(sql)
+    except QueryError as e:
+        sys.exit(str(e))
 
 
 def to_markdown(rows: list[dict]) -> str:

@@ -25,6 +25,16 @@ import {
   type ChatPolicyPaths
 } from './chatPolicy'
 import { ChatRuntimeStore } from './chatRuntime'
+import {
+  CATCHUP_MIN_GAP_MS,
+  decideSnapshot,
+  lastMessageTs,
+  newDayNotice,
+  promptWithSnapshot,
+  runSnapshot,
+  snapshotStatusLabel,
+  wrapContext
+} from './chatSnapshot'
 import { resolveChatWorkspace } from './chatWorkspace'
 import * as db from './db'
 
@@ -231,6 +241,56 @@ async function resolvePolicyPaths(attachments: ChatAttachment[]): Promise<ChatPo
  * the owner's private overrides (in dev it also finds ../private on its own; the packaged
  * app's chatctx lives under Resources, away from the repo).
  */
+const TIMEZONE_CACHE_MS = 10 * 60 * 1000
+let cachedTimeZone: { value: string | null; at: number } | null = null
+
+/** The user's configured timezone (their calendar decides what a "new day" is),
+ *  falling back to this Mac's own zone when the database can't be reached. */
+async function userTimeZone(): Promise<string | null> {
+  if (cachedTimeZone && Date.now() - cachedTimeZone.at < TIMEZONE_CACHE_MS) return cachedTimeZone.value
+  try {
+    const value = (await db.getUserConfig()).timezone
+    cachedTimeZone = { value, at: Date.now() }
+    return value
+  } catch {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? null
+  }
+}
+
+/** The context block for this turn: the full snapshot on a conversation's first
+ *  message, a short new-day note on a resumed one (the agent decides whether
+ *  to fetch a catch-up), or null. A failed snapshot read sends the message
+ *  without one — the agent then queries as usual, and the work log says why. */
+async function contextBlock(
+  window: BrowserWindow,
+  session: ChatSession,
+  previousMessageTs: string | null,
+  privateRoot: string | null | undefined
+): Promise<string | null> {
+  const now = new Date()
+  const isNewSession = !session.claude_session_id
+  const previous = previousMessageTs ? new Date(previousMessageTs).getTime() : NaN
+  // Only a long-enough gap can make a new day; skip the timezone read otherwise.
+  const timeZone =
+    !isNewSession && now.getTime() - previous >= CATCHUP_MIN_GAP_MS ? await userTimeZone() : null
+  const decision = decideSnapshot({ isNewSession, previousMessageTs, now, timeZone })
+  if (!decision) return null
+  emitEnvelope(
+    window,
+    runtime.appendWork({ kind: 'status', label: snapshotStatusLabel(decision), detail: '' })
+  )
+  if (decision.kind === 'new-day') {
+    return wrapContext('new-day', newDayNotice(decision.since, now, timeZone))
+  }
+  const result = await runSnapshot(CHATCTX_DIR, chatEnv(privateRoot))
+  if (result.ok) return wrapContext('snapshot', result.text)
+  emitEnvelope(
+    window,
+    runtime.appendWork({ kind: 'status', label: 'Snapshot unavailable', detail: result.error })
+  )
+  return null
+}
+
 function chatEnv(privateRoot: string | null | undefined): NodeJS.ProcessEnv {
   return privateRoot ? { ...process.env, ALKE_PRIVATE_ROOT: privateRoot } : process.env
 }
@@ -318,6 +378,7 @@ export async function sendMessage(
   const generationId = startingEnvelope.generationId
 
   const messages = [...(session.messages ?? [])]
+  const previousMessageTs = lastMessageTs(messages)
   messages.push({
     role: 'user',
     content: displayMessage,
@@ -335,7 +396,11 @@ export async function sendMessage(
     throw error
   }
 
-  const attachmentPrompt = promptWithAttachments(promptMessage, attachments)
+  const context = await contextBlock(window, session, previousMessageTs, policyPaths.privateRoot)
+  const attachmentPrompt = promptWithSnapshot(
+    promptWithAttachments(promptMessage, attachments),
+    context
+  )
   const prompt = session.claude_session_id
     ? attachmentPrompt
     : `/health ${mode}\n\n${attachmentPrompt}`

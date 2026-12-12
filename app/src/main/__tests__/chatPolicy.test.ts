@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
@@ -22,6 +22,7 @@ const EXPECTED_HEALTH_HELPERS = [
   'Bash(python3 session.py:*)',
   'Bash(python3 gym.py:*)',
   'Bash(python3 ctx.py:*)',
+  'Bash(python3 snapshot.py:*)',
   'Bash(node recovery_plan_contract.mjs:*)',
   'Bash(node workout_template_contract.mjs:*)'
 ]
@@ -198,9 +199,9 @@ describe('interactive Claude policy', () => {
 })
 
 describe('fixed goal-worker policy', () => {
-  it('keeps exactly the health helper commands, plus the ctx.py instruction resolver', () => {
+  it('keeps exactly the health helper commands, plus the ctx.py and snapshot.py readers', () => {
     expect(CHAT_ALLOWED_TOOLS).toEqual(EXPECTED_HEALTH_HELPERS)
-    expect(CHAT_ALLOWED_TOOLS).toHaveLength(10)
+    expect(CHAT_ALLOWED_TOOLS).toHaveLength(11)
 
     const args = buildGoalClaudeArgs('build it')
     expect(args).toEqual(expect.arrayContaining(['--permission-mode', 'dontAsk']))
@@ -245,6 +246,15 @@ describe('Claude process integration contracts', () => {
       /- from: \.\.\/chatctx\/\.claude\/skills\s+to: chatctx\/\.claude\/skills/
     )
     expect(builderConfig).not.toMatch(/from: \.\.\/chatctx\/\.claude\s*$/m)
+  })
+
+  it('packages every chat helper script (the list is explicit, so a new one is easy to miss)', () => {
+    const chatctx = resolve(import.meta.dirname, '../../../../chatctx')
+    const helpers = readdirSync(chatctx).filter((name) => /\.(py|mjs)$/.test(name))
+    expect(helpers).toContain('snapshot.py')
+    for (const name of helpers) {
+      expect(builderConfig).toContain(`- from: ../chatctx/${name}\n    to: chatctx/${name}`)
+    }
   })
 })
 

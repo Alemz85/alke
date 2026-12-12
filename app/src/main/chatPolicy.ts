@@ -10,6 +10,7 @@ export const CHAT_ALLOWED_TOOLS = [
   'Bash(python3 session.py:*)',
   'Bash(python3 gym.py:*)',
   'Bash(python3 ctx.py:*)',
+  'Bash(python3 snapshot.py:*)',
   'Bash(node recovery_plan_contract.mjs:*)',
   'Bash(node workout_template_contract.mjs:*)'
 ] as const

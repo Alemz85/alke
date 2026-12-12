@@ -4,7 +4,7 @@ Loaded by every data-touching mode.
 
 ## How to use the helper scripts
 
-`db.py`, `gym.py`, `injuries.py`, `goals.py` and `agent_log.py` are **fast paths for common operations** — they exist so you can do the usual things in one command without re-deriving the schema every session. They are NOT a list of the only things you are allowed to do, and the verbs documented here are not the edge of your judgement.
+`db.py`, `snapshot.py`, `gym.py`, `injuries.py`, `goals.py` and `agent_log.py` are **fast paths for common operations** — they exist so you can do the usual things in one command without re-deriving the schema every session. They are NOT a list of the only things you are allowed to do, and the verbs documented here are not the edge of your judgement.
 
 Concretely, you may and should:
 

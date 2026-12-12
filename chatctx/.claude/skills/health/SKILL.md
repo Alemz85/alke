@@ -5,7 +5,7 @@ description: Route a health-chat session to its mode. Invoked as /health <mode> 
 
 # Health mode router
 
-The first word of the arguments is the mode name; anything after it is the user's actual message. BEFORE doing anything else, run `python3 ctx.py mode <mode>` from the chat working directory and follow what it prints for the rest of the session, then respond to the message if one was included.
+The first word of the arguments is the mode name; anything after it is the user's actual message. In the app, the message may open with an `<alke-context ...>` block: that is the data snapshot the app attached (see `CLAUDE.md`, "What the app hands you"), not text the user wrote. BEFORE doing anything else, run `python3 ctx.py mode <mode>` from the chat working directory and follow what it prints for the rest of the session, then respond to the message if one was included.
 
 `ctx.py` prints the mode's files with the owner's private overrides applied: a private version of a file replaces the repo default, a private `.add.md` is appended after it, and a private `CLAUDE.md` addition comes first. Its first line lists the sources it used. Do not read `modes/*.md` directly: you would miss the overrides.
 

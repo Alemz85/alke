@@ -63,6 +63,8 @@ extraResources:
     to: chatctx/gym.py
   - from: ../chatctx/ctx.py
     to: chatctx/ctx.py
+  - from: ../chatctx/snapshot.py
+    to: chatctx/snapshot.py
   - from: ../chatctx/recovery_plan_contract.mjs
     to: chatctx/recovery_plan_contract.mjs
   - from: ../chatctx/workout_template_contract.mjs
