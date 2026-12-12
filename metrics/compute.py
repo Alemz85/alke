@@ -527,6 +527,9 @@ def run(full: bool, skip_insights: bool = False) -> None:
         # The Zone 2 band each day's workouts were classified with, stored on the
         # row so the app shows the band the job used instead of re-deriving it.
         band_for=lambda d: zone2_band_for(d, hr_max, rhr_by_date, vo2max_by_date, config),
+        # The walk channel recomputes every walk reading with today's hr_max, so
+        # a raised max moves readings and reference together (v7).
+        hr_max=hr_max,
     )
 
     # ---- goal progress (AI-authored metric_sql, evaluated read-only) ----
@@ -1257,7 +1260,7 @@ def _uncapped(horizon_days: float) -> float | None:
 
 
 def run_zone2_fitness(
-    sb, all_workouts, daily_metrics, daily_rows, days, tz, now, band_for=None
+    sb, all_workouts, daily_metrics, daily_rows, days, tz, now, band_for=None, hr_max=None
 ) -> None:
     """Zone 2 fitness model v3 DYNAMIC (docs/zone2-fitness-model.md "v3 — locked
     amendments"). The headline index I = D + F, two FIXED-ceiling components:
@@ -1532,9 +1535,33 @@ def run_zone2_fitness(
     treadmill_ef_obs: list[tuple[date, float]] = []
     row_ef_obs: list[tuple[date, float]] = []
     bike_power_ef_obs: list[tuple[date, float]] = []
-    # v7: walk_vo2, VO2max (ml/kg/min) estimated from steady treadmill walks,
-    # read from computed_workout.walk_vo2max (its own unit, never `ef`).
+    # v7: walk_vo2, VO2max (ml/kg/min) estimated from steady treadmill walks (its
+    # own unit, never `ef`). Every reading is RECOMPUTED here with today's hr_max
+    # and each walk's own resting HR, rather than read from
+    # computed_workout.walk_vo2max: the estimate scales with the heart-rate
+    # reserve, the job raises hr_max when a workout exceeds it, and only the last
+    # RECOMPUTE_DAYS of stored rows are refreshed. Recomputing keeps every reading
+    # and the reference (below) on the same hr_max, so a raised max cancels out
+    # instead of reading as fitness. Without an hr_max (direct callers, tests)
+    # the stored column is the fallback.
     walk_vo2_obs: list[tuple[date, float]] = []
+    walk_rhr_by_date = {
+        date.fromisoformat(r["date"]): float(r["resting_hr"])
+        for r in daily_metrics if r.get("resting_hr") is not None
+    }
+    for wk in all_workouts:
+        if hr_max and models.is_walk_modality(wk.get("type")):
+            raw_zones = zones_by_id.get(wk["id"]) or {}
+            walk_tiz = {
+                z: int(float(raw_zones.get(f"z{z}", raw_zones.get(z, 0)) or 0)) for z in range(1, 6)
+            }
+            if models.steady_aerobic(walk_tiz, wk.get("duration_s")):
+                wday = workout_local_date(wk, tz)
+                estimate = models.walk_vo2max_estimate(
+                    wk, wk.get("avg_hr"), rhr_recent_for(wday, walk_rhr_by_date), hr_max
+                )
+                if estimate is not None:
+                    walk_vo2_obs.append((wday, estimate))
     for wk in all_workouts:
         perf = perf_by_id.get(wk["id"])
         if not perf:
@@ -1556,7 +1583,7 @@ def run_zone2_fitness(
                 row_ef_obs.append((wday, value))
         if perf.get("power_ef") is not None and models.is_cycling_modality(wtype):
             bike_power_ef_obs.append((wday, float(perf["power_ef"])))
-        if perf.get("walk_vo2max") is not None and models.is_walk_modality(wtype):
+        if not hr_max and perf.get("walk_vo2max") is not None and models.is_walk_modality(wtype):
             walk_vo2_obs.append((wday, float(perf["walk_vo2max"])))
     for obs in (bike_ef_obs, run_ef_obs, treadmill_ef_obs, row_ef_obs, bike_power_ef_obs, walk_vo2_obs):
         obs.sort()
@@ -1624,7 +1651,18 @@ def run_zone2_fitness(
     row_ef_personal_baseline = param("row_ef_baseline", None)
     bike_power_ef_personal_baseline = param("bike_power_ef_baseline", None)
     # v7 treadmill-walk channel: same ratification rule (migration 20261212120000).
-    walk_vo2_personal_baseline = param("walk_vo2max_baseline", None)
+    # The reference is ratified as a SET OF WALKS (walk_vo2max_reference_start /
+    # _end, migration 20261212140000): it is the median of those walks' readings,
+    # recomputed like every reading with today's hr_max, so reference and
+    # readings always share one heart-rate scale. A fixed number
+    # (walk_vo2max_baseline) is the fallback when no window is set or no
+    # reading falls inside it.
+    walk_vo2_personal_baseline = models.walk_reference(
+        walk_vo2_obs,
+        params.get("walk_vo2max_reference_start") if params else None,
+        params.get("walk_vo2max_reference_end") if params else None,
+        param("walk_vo2max_baseline", None),
+    )
 
     # valid-day counts ratchet too (widen-only) so the personal baseline's weight
     # never falls back toward the population prior once a season of data exists.

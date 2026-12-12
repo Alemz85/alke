@@ -249,3 +249,85 @@ def test_the_pooled_variance_only_grows_while_no_walk_arrives():
     variances = [models.pooled_reading(walks, last + _td(days=g), 64.0, 4.0)[1] for g in (0, 10, 30, 60, 120)]
     assert variances == sorted(variances)
     assert variances[0] == pytest.approx(16.0)
+
+
+# ---------------------------------------------------------------------------
+# 5. A reference ratified as a set of walks survives an hr_max change
+# ---------------------------------------------------------------------------
+
+from datetime import datetime as _dt, timezone as _tz  # noqa: E402
+from zoneinfo import ZoneInfo as _Zone  # noqa: E402
+
+from metrics import compute  # noqa: E402
+
+
+def test_walk_reference_is_the_median_of_its_window_with_a_fallback():
+    readings = [(D0, 40.0), (D0 + _td(days=3), 44.0), (D0 + _td(days=6), 41.0), (D0 + _td(days=40), 50.0)]
+    assert models.walk_reference(readings, D0.isoformat(), (D0 + _td(days=6)).isoformat(), 30.0) == 41.0
+    assert models.walk_reference(readings, None, None, 30.0) == 30.0
+    empty = (D0 + _td(days=100)).isoformat()
+    assert models.walk_reference(readings, empty, empty, 30.0) == 30.0
+    assert models.walk_reference(readings, None, None, None) is None
+
+
+def _walk_history(monkeypatch, hr_max, params):
+    """120 days; a steady GymKit treadmill walk every 3rd day from day 30, always
+    at the same heart rate, so the true fitness never changes."""
+    tz = _Zone("Europe/Paris")
+    now = _dt(2026, 6, 30, 3, 30, tzinfo=_tz.utc)
+    today = now.astimezone(tz).date()
+    days = [today - _td(days=119 - i) for i in range(120)]
+    workouts, zones = [], {}
+    for i, d in enumerate(days):
+        if i >= 30 and i % 3 == 0:
+            wid = f"walk{i}"
+            workouts.append({"id": wid, "type": "indoor_walk", "start_at": f"{d.isoformat()}T17:00:00Z",
+                             "end_at": f"{d.isoformat()}T17:35:00Z", "duration_s": 2000,
+                             "distance_m": 2200.0, "avg_hr": 128, "max_hr": 140, "raw": GYMKIT_RAW})
+            zones[wid] = {"z1": 300, "z2": 1400, "z3": 300, "z4": 0, "z5": 0}
+    daily = [{"date": d.isoformat(), "resting_hr": 58.0, "hrv_sdnn_ms": 45.0, "steps": 1000, "vo2max": None}
+             for d in days]
+    daily_rows = [{"date": d.isoformat(), "rhr_dev": 0.0, "hrv_dev": 0.0} for d in days]
+    captured = {}
+    monkeypatch.setattr(db, "fetch_zone2_fitness_params", lambda sb: params)
+    monkeypatch.setattr(db, "fetch_computed_workout_zones", lambda sb: zones)
+    monkeypatch.setattr(db, "fetch_computed_workouts", lambda sb: [])  # nothing stored: recomputed
+    monkeypatch.setattr(db, "fetch_active_injury_holds", lambda sb: {"active_injuries": 0, "active_constraints": 0})
+    monkeypatch.setattr(db, "upsert_computed_zone2_fitness", lambda sb, rows: captured.setdefault("rows", rows))
+    monkeypatch.setattr(db, "update_zone2_fitted_from", lambda sb, ff: None)
+    compute.run_zone2_fitness(None, workouts, daily, daily_rows, days, tz, now, hr_max=hr_max)
+    return captured["rows"][-1]
+
+
+WINDOW = {**BASE_PARAMS, "walk_vo2max_reference_start": "2026-04-01", "walk_vo2max_reference_end": "2026-05-15"}
+
+
+def test_walk_readings_are_recomputed_in_the_fusion(monkeypatch):
+    row = _walk_history(monkeypatch, 188, WINDOW)
+    assert row["contributing"]["walk_vo2"] > 0.0  # nothing stored, the channel still reads
+
+
+def test_a_raised_hr_max_moves_reading_and_reference_together(monkeypatch):
+    before = _walk_history(monkeypatch, 188, WINDOW)
+    monkeypatch.undo()
+    after = _walk_history(monkeypatch, 193, WINDOW)
+    assert abs(after["durable_base"] - before["durable_base"]) < 0.5
+
+
+def test_a_fixed_number_reference_would_read_the_same_change_as_fitness(monkeypatch):
+    """The failure the window fixes: hold the reference as the number ratified at
+    hr_max 188, then raise hr_max to 193 with no change in fitness."""
+    speed, grade, _ = models.treadmill_walk_workload({"type": "indoor_walk", "distance_m": 2200.0,
+                                                      "duration_s": 2000, "raw": GYMKIT_RAW})
+    reference_at_188 = models.walk_vo2max_estimate({"type": "indoor_walk", "distance_m": 2200.0,
+                                                    "duration_s": 2000, "raw": GYMKIT_RAW}, 128, 58, 188)
+    fixed = {**BASE_PARAMS, "walk_vo2max_baseline": reference_at_188}
+    before = _walk_history(monkeypatch, 188, fixed)
+    monkeypatch.undo()
+    after = _walk_history(monkeypatch, 193, fixed)
+    windowed_before = _walk_history(monkeypatch, 188, WINDOW)
+    monkeypatch.undo()
+    windowed_after = _walk_history(monkeypatch, 193, WINDOW)
+    fixed_shift = after["durable_base"] - before["durable_base"]
+    windowed_shift = abs(windowed_after["durable_base"] - windowed_before["durable_base"])
+    assert fixed_shift > 1.0 and fixed_shift > 3 * windowed_shift

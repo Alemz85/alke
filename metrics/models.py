@@ -239,6 +239,26 @@ def treadmill_walk_workload(workout: dict) -> tuple[float, float, str] | None:
     return speed, grade, source
 
 
+def walk_reference(
+    readings: list[tuple[date, float]],
+    window_start,
+    window_end,
+    fallback: float | None,
+) -> float | None:
+    """The treadmill-walk channel's ratified reference: the median of the
+    readings whose day falls in [window_start, window_end] (ISO strings or
+    dates), or `fallback` (a fixed ratified value) when no window is set or no
+    reading falls inside it. Pass readings computed with today's hr_max, so the
+    reference moves with them when hr_max changes."""
+    if window_start and window_end:
+        start = date.fromisoformat(str(window_start)[:10])
+        end = date.fromisoformat(str(window_end)[:10])
+        inside = [value for when, value in readings if start <= when <= end]
+        if inside:
+            return float(median(inside))
+    return float(fallback) if fallback is not None else None
+
+
 def acsm_walking_vo2(speed_m_min: float, grade: float) -> float:
     """Metabolic cost of walking (ml/kg/min), ACSM walking equation."""
     return 0.1 * speed_m_min + 1.8 * speed_m_min * grade + 3.5
