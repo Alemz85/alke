@@ -195,9 +195,9 @@ export const MUSCLE_FATIGUE_PARAMS = {
   // effective load is the user's own body mass + any added weight (see setLoad).
   // Only the LAST resort now: a blank weight on an external-load exercise first
   // stands in for the user's own typical logged weight for it (see
-  // unrecordedLoad). A flat 40 kg against a 5 kg norm read as an 8× set and,
-  // with the hardness term on top, deposited ~30 normal sets' worth into a small
-  // muscle — a pegged-at-100% tibialis from three ordinary heel-walk sets.
+  // unrecordedLoad). A flat proxy against a light exercise's norm reads as a
+  // set many times heavier than usual, and a few ordinary sets logged without a
+  // weight then peg a small muscle at 100%.
   bwProxy: 40, // tuning
   // How many of the exercise's most recent logged weights form the typical load
   // that a blank weight stands in for.
@@ -210,6 +210,15 @@ export const MUSCLE_FATIGUE_PARAMS = {
   bodyWeightFallbackKg: 70,
   kappaH: 0.5, // hardness slope above r0 — tuning
   r0: 1.0, // relIntensity threshold where hardness kicks in — tuning
+  // Ceiling on relIntensity (a set's load ÷ the exercise's recent reference
+  // load). Both the hard-set count and the hardness term grow with that ratio,
+  // so without a ceiling one set logged at ten times the usual weight (a typo,
+  // kg entered as lb, a per-hand weight entered as the total) counted like ~55
+  // ordinary sets and pegged its muscles at 100%. The reference is already the
+  // 90th percentile of the last 30 days, so a real set seldom passes ~1.3×; 2×
+  // still lets a genuine jump (doubling a light dumbbell after a layoff) count
+  // in full. At the ceiling a 10-rep set counts as 3 ordinary ones.
+  relIntensityMax: 2, // tuning
   refPercentile: 0.9, // ref30 = 90th-pctile working weight over trailing 30 d
   referenceSetReps: 10, // normalizes lifting into 10-rep hard-set equivalents
   // MARKED PRIOR: conservative added cost for an explicitly eccentric working
@@ -896,12 +905,12 @@ function buildDailyStimulus(input: MuscleFatigueInput): {
       // relIntensity = load / ref30 (this set's weight vs the user's recent norm).
       const ref = buildRef30(exerciseLoads.get(set.exercise_id) ?? [], dayKey)
       const referenceLoad = ref && ref > 0 ? ref : load
-      const relIntensity = load / referenceLoad
+      const relIntensity = Math.min(P.relIntensityMax, load / referenceLoad)
       const hardness = 1 + P.kappaH * Math.max(0, relIntensity - P.r0)
       // One standard working set is roughly 10 reps at the user's own recent
       // working load. This preserves extra fatigue from unusually heavy sets,
       // while avoiding raw kilogram volume as the recovery unit.
-      const hardSetEquivalent = (reps * load) / (P.referenceSetReps * referenceLoad)
+      const hardSetEquivalent = (reps * relIntensity) / P.referenceSetReps
 
       // Exercise load coefficient: the exercise's intrinsic systemic cost per set
       // (barbell compound ≈ 1.0, band rehab ≈ 0.3), from catalog metadata.

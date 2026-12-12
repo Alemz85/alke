@@ -1728,55 +1728,65 @@ describe('muscle vocabulary completeness', () => {
 
 // ---------------------------------------------------------------------------
 // A blank weight on an external-load exercise is the user's usual weight for
-// it, not a flat 40 kg. Against a 5 kg norm the old proxy read as an 8x set and
-// pegged a small muscle at 100% from a few ordinary sets.
+// it, not a flat 40 kg: against a light norm the proxy read as a set many times
+// heavier than usual and pegged a small muscle at 100% from a few ordinary sets.
+// And however a weight got there, one set never counts for more than
+// relIntensityMax times the usual load.
 // ---------------------------------------------------------------------------
 
-describe('unrecorded external load', () => {
-  const CUFF = exercise({
-    id: 'cuff',
-    name: 'Cable External Rotation',
-    body_part: 'shoulders',
-    primary_muscles: ['rotator cuff'],
+describe('unrecorded and outsized external loads', () => {
+  const CURL = exercise({
+    id: 'curl',
+    name: 'Dumbbell Curl',
+    body_part: 'arms',
+    primary_muscles: ['biceps'],
     secondary_muscles: [],
-    equipment: 'cable',
+    equipment: 'dumbbell',
     mechanics: 'isolation',
-    movement_pattern: 'rotation'
+    movement_pattern: 'isolation'
   })
+  const USUAL = 8
   const history = (): GymSession[] =>
     ['2026-06-20', '2026-06-27', '2026-07-04', '2026-07-09'].map((day) =>
       session(`${day}T09:00:00.000Z`, [
-        set({ exercise_id: 'cuff', reps: 12, weight_kg: 5 }),
-        set({ exercise_id: 'cuff', reps: 12, weight_kg: 5 })
+        set({ exercise_id: 'curl', reps: 12, weight_kg: USUAL }),
+        set({ exercise_id: 'curl', reps: 12, weight_kg: USUAL })
       ])
     )
-  const cuffFatigue = (finalWeight: number | null, sessions = history()): number => {
+  const curlFatigue = (finalWeight: number | null, sessions = history()): number => {
     const res = computeMuscleFatigue(
       baseInput({
         sessions: [
           ...sessions,
           session('2026-07-12T09:00:00.000Z', [
-            set({ exercise_id: 'cuff', reps: 12, weight_kg: finalWeight }),
-            set({ exercise_id: 'cuff', reps: 12, weight_kg: finalWeight })
+            set({ exercise_id: 'curl', reps: 12, weight_kg: finalWeight }),
+            set({ exercise_id: 'curl', reps: 12, weight_kg: finalWeight })
           ])
         ],
-        exercisesById: mapOf(CUFF),
+        exercisesById: mapOf(CURL),
         asOf: new Date('2026-07-12T20:00:00.000Z')
       })
     )
-    return muscleDetail(groupBy(res, 'shoulders'), 'rotator cuff').fatigue
+    return muscleDetail(groupBy(res, 'arms'), 'biceps').fatigue
   }
 
   it('reads a forgotten weight as an ordinary set at the usual load', () => {
-    expect(cuffFatigue(null)).toBeCloseTo(cuffFatigue(5), 6)
+    expect(curlFatigue(null)).toBeCloseTo(curlFatigue(USUAL), 6)
   })
 
   it('still reads a genuinely heavier logged set as harder', () => {
-    expect(cuffFatigue(10)).toBeGreaterThan(cuffFatigue(null))
+    expect(curlFatigue(USUAL * 1.5)).toBeGreaterThan(curlFatigue(null))
   })
 
   it('stays well clear of saturation for an ordinary session logged blank', () => {
-    expect(cuffFatigue(null)).toBeLessThan(0.5)
+    expect(curlFatigue(null)).toBeLessThan(0.5)
+  })
+
+  it('counts a mistyped weight no higher than the ceiling', () => {
+    const ceiling = curlFatigue(USUAL * MUSCLE_FATIGUE_PARAMS.relIntensityMax)
+    // ten times the usual weight: a typo, or kg entered as lb twice over
+    expect(curlFatigue(USUAL * 10)).toBeCloseTo(ceiling, 6)
+    expect(ceiling).toBeGreaterThan(curlFatigue(USUAL * 1.5))
   })
 
   it('uses the most recent logged weights, then any, then the proxy', () => {

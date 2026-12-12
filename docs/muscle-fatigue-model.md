@@ -53,10 +53,10 @@ Per non-warmup set, its stress is distributed to the muscles it works:
 liftStim_m(d) = Σ_sets σ(set) · share(set.exercise, m)
 share(ex, m)  = 1.0 if m ∈ ex.primary_muscles, 0.5 if m ∈ ex.secondary_muscles, else 0
 σ(set)        = hardSetEquivalent(set) · hardness(set) · loadCoeff(exercise) · relativeIntensityFactor(set) · eccentricMultiplier(set)
-hardSetEquivalent = reps · load / (10 · referenceLoad)
+hardSetEquivalent = reps · relIntensity / 10
 referenceLoad = ref30(set.exercise), fallback: that set's own load
 hardness(set) = 1 + κ_h · max(0, relIntensity − r0)          # near-max sets cost extra fatigue
-relIntensity  = load / ref30(set.exercise)                    # this set's weight vs YOUR recent norm
+relIntensity  = min(relIntensityMax, load / referenceLoad)    # this set's weight vs YOUR recent norm, capped at 2×
 ref30(ex)     = 90th-pctile working weight for `ex` over the trailing 30 d, excluding the current day
 eccentricMultiplier(set) = 1.25 if is_eccentric, otherwise 1.0
 ```
@@ -184,7 +184,7 @@ its muscles. A few muscles split across two groups (fractional membership):
 | `k_cardio` | conservative start | **MARKED PRIOR** — no literature scalar; personalizable |
 | `eccentricStimulusMultiplier` | 1.25 | **MARKED PRIOR** — conservative lifting-specific magnitude; tunable after personal calibration |
 | `τ0` recovery base ≈ 2.5 d | | **MARKED PRIOR** — no per-muscle recovery number in the library |
-| `τ_cap` ≈ 35 d, `κ_h`, `r0`, `κ_scale`, `BW_PROXY` (last-resort blank-weight load), 10-rep set normalization, 6-set cold-start capacity | | model tuning constants; sensible defaults, documented, personalize later |
+| `τ_cap` ≈ 35 d, `κ_h`, `r0`, `relIntensityMax` = 2 (ceiling on a set's load ÷ reference, so a mistyped weight cannot count like dozens of sets), `κ_scale`, `BW_PROXY` (last-resort blank-weight load), 10-rep set normalization, 6-set cold-start capacity | | model tuning constants; sensible defaults, documented, personalize later |
 
 All marked priors live in one `MUSCLE_FATIGUE_PARAMS` object (single source of truth, like
 `zone2_fitness_params`) so they are tunable and auditable, never scattered as magic numbers.
