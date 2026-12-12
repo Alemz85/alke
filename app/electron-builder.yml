@@ -69,6 +69,8 @@ extraResources:
     to: chatctx/recovery_plan_contract.mjs
   - from: ../chatctx/workout_template_contract.mjs
     to: chatctx/workout_template_contract.mjs
+  - from: ../chatctx/stretches.json
+    to: chatctx/stretches.json
   - from: ../chatctx/modes
     to: chatctx/modes
   - from: ../chatctx/.claude/skills

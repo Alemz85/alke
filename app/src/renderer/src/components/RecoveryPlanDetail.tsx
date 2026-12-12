@@ -2,6 +2,7 @@ import type { ReactElement } from 'react'
 import type { InjuryLogEntry, RecoveryPlanItem, RecoveryPlanPhase } from '@shared/types'
 import { formatRecoveryItemDose, formatRecoveryStepDose } from '../lib/recoveryPlan'
 import { phaseEffectiveWeek, phaseGateStatus, resolveItemTargets } from '../lib/injuryStats'
+import { ExerciseGlyph } from './ExerciseGlyph'
 import './RecoveryPlanDetail.css'
 
 const GUIDANCE_LABEL: Record<Exclude<RecoveryPlanItem['kind'], 'exercise'>, string> = {
@@ -17,7 +18,10 @@ export function RecoveryRoutineTable({ item }: { item: RecoveryPlanItem }): Reac
       </div>
       {item.steps.map((step, stepIndex) => (
         <div className="recovery-detail-step" role="row" key={`${step.name}-${stepIndex}`}>
-          <span role="cell"><strong>{step.name}</strong>{step.note && <small>{step.note}</small>}</span>
+          <span role="cell" className="recovery-detail-step-movement">
+            <ExerciseGlyph name={step.name} size={18} />
+            <span><strong>{step.name}</strong>{step.note && <small>{step.note}</small>}</span>
+          </span>
           <span role="cell" className="tabular-nums">{formatRecoveryStepDose(step)}</span>
         </div>
       ))}
@@ -224,7 +228,10 @@ export function RecoveryPlanDetail({
                       <li key={item.id} className="recovery-detail-row">
                         <span className="recovery-detail-index tabular-nums">{index + 1}</span>
                         <div className="recovery-detail-copy">
-                          <strong className="recovery-detail-name">{item.name}</strong>
+                          <span className="recovery-detail-name-row">
+                            <ExerciseGlyph name={item.name} exerciseId={item.exercise_id} size={22} />
+                            <strong className="recovery-detail-name">{item.name}</strong>
+                          </span>
                           {itemDose && <span className="recovery-detail-dose tabular-nums">{itemDose}</span>}
                           {item.note && <p className="recovery-detail-note">{item.note}</p>}
                           <RecoveryRoutineTable item={item} />

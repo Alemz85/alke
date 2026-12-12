@@ -140,6 +140,8 @@ python3 gym.py template-apply --file /tmp/workout-templates.json
 
 Before authoring, read active goals, injuries/constraints, relevant training history, and the exercise catalog as needed. Every exercise needs a set count and exactly ONE dose measure: `"reps"` (1-500) or `"secs"` (1-3600) for a prescribed hold. A timed exercise is written as `{"exercise": "Wall Sit", "sets": 3, "secs": 45}` — never as `1 rep` with the duration explained in a note. Leave starting weight null unless the user supplied it or asked for a justified value. Put progression, rep-range context, RIR, rest, and session-duration guidance in template/exercise notes—the expanded card renders exercise notes below the name.
 
+A stretch or mobility move in a template is an exercise row too; when you mint one, take its name from the stretch catalog (`python3 injuries.py stretch-list`), so the app draws its pose instead of a generic figure.
+
 A template may also mint the catalog row it needs: add `"create": true` to that exercise, plus whatever catalog metadata you know (`body_part`, `primary_muscles`, `equipment`, `mechanics`, `movement_pattern`, `aliases`) — same shape and same vocabulary as `exercise-add`. A template write is never blocked because a physio-prescribed movement isn't catalogued yet, and it must not be routed through an unrelated recovery-plan item to get one created. Passing metadata without `"create": true` is rejected: editing an existing row is `exercise-update`'s job.
 
 **In the in-app chat, the final step is a proposal, not an apply**: author and validate the document as above, then emit it as an `alke:template` block (see "Rich blocks") instead of running `template-apply`/`create-version` yourself — the app runs the same command on the user's Confirm.

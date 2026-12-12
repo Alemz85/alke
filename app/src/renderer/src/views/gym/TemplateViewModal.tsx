@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { CheckCircle2, Pencil, Play, Timer, Trash2 } from 'lucide-react'
 import type { GymTemplate } from '@shared/types'
 import { Dropdown } from '../../components/Dropdown'
+import { ExerciseGlyph } from '../../components/ExerciseGlyph'
 import {
   useCompleteGymTemplateRun,
   useDeleteGymTemplate,
@@ -289,6 +290,7 @@ export function TemplateViewModal({
                     <span className="gym-tv-exercise-index tabular-nums">{i + 1}</span>
                     <span className="gym-tv-exercise-main">
                       <span className="gym-tv-exercise-name-row">
+                        <ExerciseGlyph name={item.exercise_name} exerciseId={item.exercise_id} size={22} />
                         <span className="gym-tv-exercise-name">{item.exercise_name}</span>
                         {bodyPart && (
                           <span className="gym-tv-exercise-bodypart">{displayBodyPart(bodyPart)}</span>

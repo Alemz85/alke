@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp, GripVertical, Timer } from 'lucide-react'
 import type { GymTemplate } from '@shared/types'
 import { ButtonSoft } from '../../components/ButtonSoft'
 import { EmptyState } from '../../components/EmptyState'
+import { ExerciseGlyph } from '../../components/ExerciseGlyph'
 import { useDeleteGymTemplate, useUpdateGymTemplate } from '../../hooks/useGymData'
 import { useCardOrder } from '../../hooks/useCardOrder'
 import { formatRest } from '../../lib/gymLog'
@@ -219,7 +220,10 @@ function TemplateCard({
           <ul className="gym-tpl-card-items">
             {preview.map((it, i) => (
               <li key={i} className="gym-tpl-card-item">
-                <span className="gym-tpl-card-item-name">{it.exercise_name}</span>
+                <span className="gym-tpl-card-item-label">
+                  <ExerciseGlyph name={it.exercise_name} exerciseId={it.exercise_id} size={18} />
+                  <span className="gym-tpl-card-item-name">{it.exercise_name}</span>
+                </span>
                 <span className="gym-tpl-card-item-target tabular-nums">
                   {formatTemplateDose(it, { compact: true })}
                 </span>
@@ -290,7 +294,10 @@ function ArchivedTemplateCard({
           <ul className="gym-tpl-card-items">
             {preview.map((it, i) => (
               <li key={i} className="gym-tpl-card-item">
-                <span className="gym-tpl-card-item-name">{it.exercise_name}</span>
+                <span className="gym-tpl-card-item-label">
+                  <ExerciseGlyph name={it.exercise_name} exerciseId={it.exercise_id} size={18} />
+                  <span className="gym-tpl-card-item-name">{it.exercise_name}</span>
+                </span>
                 <span className="gym-tpl-card-item-target tabular-nums">
                   {formatTemplateDose(it, { compact: true })}
                 </span>

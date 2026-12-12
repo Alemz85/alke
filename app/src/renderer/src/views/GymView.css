@@ -2033,11 +2033,20 @@ select.gym-input {
 
 .gym-tpl-card-item {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-sm);
   font-size: var(--type-body-sm-size);
   color: var(--color-text-secondary);
+}
+
+/* Glyph + name. The 18px glyph fits inside the row's 19px line, so adding it
+   leaves the row height unchanged. */
+.gym-tpl-card-item-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
 }
 
 .gym-tpl-card-item-name {
@@ -2778,6 +2787,14 @@ select.gym-input {
 .gym-log-exercise-toggle:focus-visible {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: -2px;
+}
+
+/* Glyph + name; the 24px glyph fits inside the row's 22px line plus padding. */
+.gym-log-exercise-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
 .gym-log-exercise-name {

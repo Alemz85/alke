@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react'
 import { ChevronDown, Pencil } from 'lucide-react'
 import type { Exercise, GymSession, GymTemplate } from '@shared/types'
 import { BadgeDomain } from '../../components/BadgeDomain'
+import { ExerciseGlyph } from '../../components/ExerciseGlyph'
 import { ModalityIcon } from '../../components/ModalityIcon'
 import {
   displayBodyPart,
@@ -45,7 +46,10 @@ export function ExerciseDisclosure({
         aria-controls={`gym-log-sets-${blockKey}`}
         onClick={onToggle}
       >
-        <span className="gym-log-exercise-name">{block.exerciseName}</span>
+        <span className="gym-log-exercise-label">
+          <ExerciseGlyph name={block.exerciseName} exerciseId={block.exerciseId} size={24} />
+          <span className="gym-log-exercise-name">{block.exerciseName}</span>
+        </span>
         <span className="gym-log-exercise-summary tabular-nums">
           {formatExerciseSetSummary(block.sets)}
         </span>

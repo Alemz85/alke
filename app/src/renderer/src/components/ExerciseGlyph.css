@@ -1,0 +1,76 @@
+/* Exercise and stretch glyphs (lib/glyphs). The tile is the element's own
+   background, and its rounded corners clip the cropped body, so a crop reads
+   as a deliberate frame. Every fill is see-through, so the glyph sits on glass
+   as well as on solid cards. */
+.exercise-glyph {
+  --glyph-accent: var(--color-zone1);
+  --glyph-body: #ffffff;
+  --glyph-body-opacity: 0.16;
+  --glyph-ink: #d3d5d8;
+  --glyph-ink-far: #5d6066;
+  --glyph-prop: rgba(255, 255, 255, 0.22);
+  --glyph-tile: rgba(255, 255, 255, 0.06);
+  display: block;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 24%;
+  background: var(--glyph-tile);
+}
+
+[data-theme='light'] .exercise-glyph {
+  --glyph-body: #000000;
+  --glyph-body-opacity: 0.13;
+  --glyph-ink: #3c3f44;
+  --glyph-ink-far: #a9acb1;
+  --glyph-prop: rgba(0, 0, 0, 0.2);
+  --glyph-tile: rgba(0, 0, 0, 0.045);
+}
+
+/* An empty slot of the same size keeps names aligned when a row has no glyph. */
+.exercise-glyph--empty {
+  background: none;
+}
+
+.exercise-glyph .glyph-body {
+  fill: var(--glyph-body);
+  stroke: var(--glyph-body);
+  opacity: var(--glyph-body-opacity);
+}
+
+.exercise-glyph .glyph-lit {
+  fill: var(--glyph-accent);
+  stroke: var(--glyph-accent);
+}
+
+.exercise-glyph .glyph-lit--secondary {
+  opacity: 0.45;
+}
+
+.exercise-glyph .glyph-ink,
+.exercise-glyph .glyph-ink-far,
+.exercise-glyph .glyph-prop,
+.exercise-glyph .glyph-motion {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.exercise-glyph .glyph-ink {
+  stroke: var(--glyph-ink);
+}
+
+.exercise-glyph .glyph-ink-far {
+  stroke: var(--glyph-ink-far);
+}
+
+.exercise-glyph .glyph-head {
+  fill: var(--glyph-ink);
+}
+
+.exercise-glyph .glyph-prop {
+  stroke: var(--glyph-prop);
+}
+
+.exercise-glyph .glyph-motion {
+  stroke: var(--glyph-accent);
+}

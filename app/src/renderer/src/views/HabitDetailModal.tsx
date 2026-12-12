@@ -8,6 +8,7 @@ import {
   type HabitVersionState
 } from '@shared/habitVersions'
 import { Dropdown } from '../components/Dropdown'
+import { ExerciseGlyph } from '../components/ExerciseGlyph'
 import { formatRecoveryStepDose } from '../lib/recoveryPlan'
 import {
   MONTH_LABEL,
@@ -54,7 +55,10 @@ function RoutineList({ steps, limit }: { steps: RecoveryPlanStep[]; limit?: numb
         <li key={`${step.name}-${i}`} className="gym-tv-exercise">
           <span className="gym-tv-exercise-index tabular-nums">{i + 1}</span>
           <span className="gym-tv-exercise-main">
-            <span className="gym-tv-exercise-name">{step.name}</span>
+            <span className="gym-tv-exercise-name-row">
+              <ExerciseGlyph name={step.name} size={22} />
+              <span className="gym-tv-exercise-name">{step.name}</span>
+            </span>
             {step.note && limit == null && <span className="gym-tv-exercise-note">{step.note}</span>}
           </span>
           <span className="gym-tv-exercise-target tabular-nums">{formatRecoveryStepDose(step)}</span>

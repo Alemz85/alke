@@ -14,6 +14,7 @@
 .recovery-detail-phase .recovery-detail-row:last-child { border-bottom:0; }
 .recovery-detail-index { padding-top:2px; color:var(--color-text-tertiary); }
 .recovery-detail-copy,.recovery-detail-prescription { display:flex; flex-direction:column; gap:var(--space-xs); }
+.recovery-detail-name-row { display:flex; align-items:center; gap:var(--space-xs); }
 .recovery-detail-name { color:var(--color-text); font-size:var(--type-body-md-size); }
 .recovery-detail-dose { width:max-content; padding:4px 10px; border-radius:var(--radius-full); background:var(--color-surface-hover); color:var(--color-text-secondary); font-size:var(--type-caption-size); font-weight:600; }
 .recovery-detail-note { max-width:72ch; margin:var(--space-xxs) 0 0; color:var(--color-text-secondary); font-size:var(--type-body-sm-size); line-height:var(--type-body-sm-line-height); }
@@ -40,6 +41,9 @@
 .recovery-detail-step + .recovery-detail-step { border-top:1px solid var(--color-divider-soft); }
 .recovery-detail-step--head { background:var(--color-surface); color:var(--color-text-tertiary); font-size:var(--type-label-size); font-weight:var(--type-label-weight); letter-spacing:var(--type-label-letter-spacing); text-transform:uppercase; }
 .recovery-detail-step > span { display:flex; flex-direction:column; gap:2px; }
+/* Movement cell: glyph beside the name and note, the glyph level with the name. */
+.recovery-detail-step > .recovery-detail-step-movement { flex-direction:row; align-items:flex-start; gap:var(--space-xs); }
+.recovery-detail-step-movement > span:last-child { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .recovery-detail-step > span:last-child { text-align:right; }
 .recovery-detail-step small { color:var(--color-text-tertiary); font-size:var(--type-caption-size); font-weight:400; }
 .recovery-detail-overview { padding:var(--space-lg); border-radius:var(--radius-md); background:var(--color-surface); }

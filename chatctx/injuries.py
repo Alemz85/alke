@@ -26,6 +26,7 @@ Subcommands:
   habits                                   list standalone habits (no injury) with this week's days
   habit-add  --name .. --target 1-7 [--note] create a standalone habit, prints its id
   habit-update <item_id> [options]         patch a standalone habit (name, target, note, active)
+  stretch-list [--query ..] [--kind ..]    the stretch/mobility catalog: the names the app draws a figure for
 """
 
 from __future__ import annotations
@@ -36,10 +37,12 @@ import http.client
 import json
 import os
 import pathlib
+import re
 import sys
 import time
 import urllib.error
 import urllib.parse
+import unicodedata
 import urllib.request
 import zoneinfo
 
@@ -721,6 +724,89 @@ def validate_phases(phases: object, start_week: int, at: str) -> list[dict] | No
     return normalized
 
 
+# ── Stretch catalog ──────────────────────────────────────────────────────────
+# stretches.json is shared with the app, which draws one figure per entry and
+# matches step names to it after normalize_movement_name. Naming a stretch or
+# mobility step from the catalog is what gets it an icon.
+STRETCH_CATALOG_PATH = pathlib.Path(__file__).with_name("stretches.json")
+# Mirrors FILLER and the plural rule in the app's lib/glyphs/resolve.ts
+# (normalizeMovementName) — keep the two in step; both test the same cases.
+_MOVEMENT_FILLER = {"hold", "timed", "routine", "drill", "exercise", "the", "a", "an"}
+_STRETCH_WORDS = re.compile(r"\b(stretch|stretching|mobility|yoga|pose)\b")
+_stretch_catalog: list[dict] | None = None
+
+
+def normalize_movement_name(name: str) -> str:
+    """"Child's Pose (hold)" -> "child pose": lowercase, accents and
+    apostrophes dropped, punctuation to spaces, filler words out, and a plural s
+    off each word (not in -ss/-us/-is), so spelling variants meet."""
+    text = unicodedata.normalize("NFD", name)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower()
+    text = re.sub(r"['’]", "", text)
+    words = [w for w in re.sub(r"[^a-z0-9]+", " ", text).split() if w not in _MOVEMENT_FILLER]
+    return " ".join(w[:-1] if len(w) > 3 and re.search(r"[^sui]s$", w) else w for w in words)
+
+
+def load_stretch_catalog() -> list[dict]:
+    global _stretch_catalog
+    if _stretch_catalog is None:
+        _stretch_catalog = json.loads(STRETCH_CATALOG_PATH.read_text())["stretches"]
+    return _stretch_catalog
+
+
+def stretch_entry_for(name: str) -> dict | None:
+    """The catalog entry a step name means, or None. Same rule as the app's
+    stretchPoseFor (lib/glyphs/resolve.ts): an exact name or alias, else the
+    label whose words the name all contains (most words wins, then the one
+    starting earliest); a one-word label only counts in a name that says
+    stretch or mobility."""
+    key = normalize_movement_name(name)
+    if not key:
+        return None
+    labels = [(entry, normalize_movement_name(label))
+              for entry in load_stretch_catalog() for label in [entry["name"], *entry["aliases"]]]
+    for entry, label in labels:
+        if label == key:
+            return entry
+    words = key.split()
+    stretchy = bool(_STRETCH_WORDS.search(key))
+    best = None
+    for entry, label in labels:
+        label_words = list(dict.fromkeys(label.split()))
+        if (len(label_words) < 2 and not stretchy) or not all(w in words for w in label_words):
+            continue
+        rank = (len(label_words), -words.index(label_words[0]))
+        if best is None or rank > best[0]:
+            best = (rank, entry)
+    return best[1] if best else None
+
+
+def uncatalogued_stretch_names(steps: list[dict]) -> list[str]:
+    """Step names that read as a stretch or mobility move but match no catalog
+    entry: the app can only draw its generic figure for them."""
+    return [step["name"] for step in steps
+            if _STRETCH_WORDS.search(normalize_movement_name(step["name"])) and stretch_entry_for(step["name"]) is None]
+
+
+def cmd_stretch_list(args) -> None:
+    query = normalize_movement_name(args.query) if args.query else ""
+    rows = []
+    for entry in load_stretch_catalog():
+        if args.kind and entry["kind"] != args.kind:
+            continue
+        haystack = " | ".join(normalize_movement_name(x) for x in [entry["name"], *entry["aliases"], *entry["targets"]])
+        if query and query not in haystack:
+            continue
+        rows.append(entry)
+    if not rows:
+        print("no catalog entry matches; a plain descriptive name still works, it just gets the generic figure")
+        return
+    print("| name | kind | targets | also matches |")
+    print("|---|---|---|---|")
+    for entry in rows:
+        print(f"| {entry['name']} | {entry['kind']} | {', '.join(entry['targets'])} | {'; '.join(entry['aliases']) or '—'} |")
+
+
 def validate_steps(steps: object, where: str) -> list[dict] | None:
     """Validate and normalize a structured `steps` array (or null) on its own.
 
@@ -750,6 +836,11 @@ def validate_steps(steps: object, where: str) -> list[dict] | None:
             sys.exit(f"invalid plan: {where}[{j}].note must be a string or null")
         normalized_step["name"] = normalized_step["name"].strip()
         normalized.append(normalized_step)
+    unknown = uncatalogued_stretch_names(normalized)
+    if unknown:
+        print(f"note: {where}: {', '.join(repr(n) for n in unknown)} not in the stretch catalog, so the app shows a "
+              "generic figure. Use a catalog name if one fits (python3 injuries.py stretch-list --query ..).",
+              file=sys.stderr)
     return normalized
 
 
@@ -1635,6 +1726,12 @@ def main() -> None:
     p_habit_pro.add_argument("--force", action="store_true",
                              help="start before the unlock rule is met, only when the user asks")
     p_habit_pro.set_defaults(func=cmd_habit_promote)
+
+    p_stretch = sub.add_parser("stretch-list",
+                               help="List the stretch/mobility catalog (names the app draws a figure for)")
+    p_stretch.add_argument("--query", help="filter by name, alias or target muscle")
+    p_stretch.add_argument("--kind", choices=["stretch", "mobility"])
+    p_stretch.set_defaults(func=cmd_stretch_list)
 
     args = parser.parse_args()
     args.func(args)

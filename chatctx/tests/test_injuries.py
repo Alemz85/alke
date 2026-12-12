@@ -1239,3 +1239,72 @@ def test_habit_update_writes_steps_and_unlock_rule(monkeypatch, tmp_path):
     body = calls[0][2]["body"]
     assert body["steps"][0]["name"] == "Cossack squat"
     assert body["unlock_rule"] == {"weeks": 4, "min_per_week": 3}
+
+
+# ── Stretch catalog ──────────────────────────────────────────────────────────
+# The same normalization cases are asserted for the app's normalizeMovementName
+# (app/src/renderer/src/lib/__tests__/glyphs.test.ts): the agent names steps,
+# the app matches them to figures, and the two must agree.
+@pytest.mark.parametrize("name,expected", [
+    ("Child's Pose", "child pose"),
+    ("Doorway stretch (left arm)", "doorway stretch left arm"),
+    ("90/90 switches", "90 90 switche"),
+    ("Pigeon pose hold", "pigeon pose"),
+    ("Hip circles", "hip circle"),
+    ("Triceps Press", "tricep press"),
+    ("Thread the needle", "thread needle"),
+    ("Tibialis raises", "tibialis raise"),
+])
+def test_normalize_movement_name_matches_the_app(name, expected):
+    assert injuries.normalize_movement_name(name) == expected
+
+
+def test_stretch_catalog_entries_are_complete_and_unambiguous():
+    owner = {}
+    for entry in injuries.load_stretch_catalog():
+        assert set(entry) == {"name", "pose", "kind", "targets", "aliases"}
+        assert entry["kind"] in {"stretch", "mobility"}
+        assert entry["targets"]
+        for label in [entry["name"], *entry["aliases"]]:
+            key = injuries.normalize_movement_name(label)
+            assert owner.setdefault(key, entry["pose"]) == entry["pose"], label
+
+
+@pytest.mark.parametrize("name,pose", [
+    ("Psoas lunge", "hipFlexor"),
+    ("BENT-KNEE calf stretch", "wallCalfBent"),
+    ("Calf stretch at the wall, bent knee", "wallCalfBent"),
+    ("Straight-knee calf stretch on the wall", "wallCalf"),
+    ("Downward dog with a calf stretch", "downDog"),
+    ("Seated 90/90 hip stretch", "ninetyNinety"),
+    ("Frog stretch, wide knees", "frog"),
+])
+def test_stretch_entry_for_matches_the_app(name, pose):
+    # Same cases as the app's stretchPoseFor test.
+    assert injuries.stretch_entry_for(name)["pose"] == pose
+
+
+def test_stretch_entry_for_leaves_exercises_alone():
+    assert injuries.stretch_entry_for("Bench press") is None
+    assert injuries.stretch_entry_for("Frog jumps") is None  # one-word alias, not a stretch name
+
+
+def test_stretch_list_filters_by_query_and_kind(capsys):
+    injuries.cmd_stretch_list(Namespace(query="adductors", kind="mobility"))
+    out = capsys.readouterr().out
+    assert "| Cossack squat | mobility |" in out
+    assert "Butterfly stretch" not in out  # a stretch, not a mobility drill
+    injuries.cmd_stretch_list(Namespace(query="no such move", kind=None))
+    assert "no catalog entry matches" in capsys.readouterr().out
+
+
+def test_validate_steps_notes_an_uncatalogued_stretch(capsys):
+    steps = injuries.validate_steps([
+        {"name": "Couch stretch", "duration_seconds": 60},
+        {"name": "Scorpion stretch", "reps": 8},
+        {"name": "Goblet squat", "reps": 10},
+    ], "items[0].steps")
+    assert [s["name"] for s in steps] == ["Couch stretch", "Scorpion stretch", "Goblet squat"]
+    err = capsys.readouterr().err
+    assert "'Scorpion stretch'" in err
+    assert "Couch stretch" not in err
