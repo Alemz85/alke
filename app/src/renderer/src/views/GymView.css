@@ -299,10 +299,13 @@
 }
 
 .gym-muscle-footnote {
+  max-width: 96ch;
   margin: 0;
   font-family: var(--font-body);
   font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line-height);
   color: var(--color-text-tertiary);
+  text-wrap: pretty;
 }
 
 .gym-template-card {

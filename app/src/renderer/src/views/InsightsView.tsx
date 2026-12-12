@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { ReactElement } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { ChevronDown } from 'lucide-react'
 import {
   CartesianGrid,
   ResponsiveContainer,
@@ -57,6 +58,14 @@ const PERFS = [
   { key: 'weight_7d_slope', label: '7-day weight trend' }
 ]
 const LAGS = [0, 1, 2, 3]
+const MATRIX_NOTES = [
+  'Each cell needs at least 20 paired days.',
+  'q is the false-discovery rate across the whole grid: check it before trusting any single cell.',
+  'p is corrected for autocorrelation. These are smoothed daily series, so the effective sample is far smaller than the day count.',
+  'A † often means an outlier or a nonlinear relationship.',
+  'Workout-day load excludes rest-day zeroes. Lag moves the driver back from each measured workout day.',
+  'RHR and HRV are finalized full-day aggregates, so their same-day cells are withheld; only prior-day values can precede performance.'
+]
 const RETIRED_FINDER_CANDIDATES = new Set(['rhr_to_load', 'hrv_to_load'])
 const FINALIZED_DAILY_DRIVERS = new Set(['rhr_dev', 'hrv_dev'])
 
@@ -119,35 +128,74 @@ function formatClockHour(hour: number | undefined): string {
   return `${String(Math.floor(totalMinutes / 60)).padStart(2, '0')}:${String(totalMinutes % 60).padStart(2, '0')}`
 }
 
+/** Signed figure with a typographic minus, so a negative value doesn't read as "- 0.16". */
+function fmtSigned(value: number | undefined, digits: number): string {
+  if (value === undefined || !Number.isFinite(value)) return '—'
+  return value.toFixed(digits).replace(/^-/, '\u2212')
+}
+
+/** The metrics job writes each finder's caveat as one paragraph. Its first sentence is the
+ * summary shown under the results; the rest are method notes, shown on request. */
+function splitCaveat(caveat: string | undefined): { summary: string; notes: string[] } {
+  const sentences = (caveat ?? '')
+    .split(/(?<=\.)\s+(?=[A-Z])/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean)
+  if (sentences.length === 0) {
+    return {
+      summary: 'Single-person observational data, not causal effects.',
+      notes: ['Screening reduces common false positives; it cannot establish causality.']
+    }
+  }
+  return { summary: sentences[0], notes: sentences.slice(1) }
+}
+
+function MethodNotes({ notes }: { notes: string[] }): ReactElement | null {
+  if (notes.length === 0) return null
+  return (
+    <details className="insights-method">
+      <summary>
+        <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+        Method notes
+      </summary>
+      <ul>
+        {notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 function candidateInterpretation(candidate: FinderCandidate): string {
   if (candidate.direction === 'co-measured') {
     if (FINALIZED_DAILY_DRIVERS.has(candidate.outcome ?? '')) {
-      return 'Same-date association with a finalized daily aggregate; causal direction and within-day order are unresolved.'
+      return 'Same-date association with a finalized daily aggregate; order and direction unknown.'
     }
-    return 'Same night/morning association; causal direction is unresolved.'
+    return 'Same night and morning; direction unknown.'
   }
   if (candidate.direction === 'circadian') {
-    return `24-hour adjusted curve${candidate.peak_hour === undefined ? '' : `; fitted peak ${formatClockHour(candidate.peak_hour)}`}. Scheduling can still confound it.`
+    return `24-hour adjusted curve${candidate.peak_hour === undefined ? '' : `, peak ${formatClockHour(candidate.peak_hour)}`}. Scheduling can confound it.`
   }
   if (candidate.direction === 'morning-to-workout') {
-    return 'Morning context precedes the workout; this is recorded behavior, not a capacity test.'
+    return 'Morning context precedes the workout.'
   }
   if (candidate.direction === 'prior-day-to-workout') {
-    return "The previous day's finalized daily aggregate predates the workout; this is recorded behavior, not a capacity test."
+    return "The previous day's finalized daily aggregate predates the workout."
   }
   if (candidate.direction === 'prior-window-to-workout') {
-    return 'The complete prior seven-night window predates the workout; this is recorded behavior, not a capacity test.'
+    return 'The complete prior seven nights predate the workout.'
   }
   if (candidate.direction === 'pre-workout-state') {
-    return 'Accumulated load or recovery interval precedes the workout; this is recorded behavior, not a capacity test.'
+    return 'Accumulated load or rest interval precedes the workout.'
   }
   if (candidate.direction === 'same-day-context') {
-    return 'Position in the waking day precedes the workout; still observational.'
+    return 'Time of day precedes the workout; still observational.'
   }
   if (candidate.direction === 'workout-day-dose') {
-    return 'Workout days only; estimates dose conditional on training.'
+    return 'Workout days only: the dose, given that you trained.'
   }
-  return 'Temporally ordered candidate; still observational.'
+  return 'Temporally ordered; still observational.'
 }
 
 /** Rebuild the daily analysis series in the renderer so a clicked cell can
@@ -408,7 +456,7 @@ export function InsightsView(): ReactElement {
     {
       key: 'workout',
       title: 'Workout context',
-      detail: 'Sleep, finalized prior-day physiology, accumulated load, and workout timing',
+      detail: 'Sleep, prior-day physiology, accumulated load, and workout timing',
       expectedVersion: 16,
       model: (modelsQuery.data ?? []).find((model) => model.name === 'workout_context_finder')
     }
@@ -416,6 +464,8 @@ export function InsightsView(): ReactElement {
     const diagnostics = family.model?.diagnostics as unknown as FinderDiagnostics | null
     const currentModel = diagnostics?.model_version === family.expectedVersion ? family.model : undefined
     const currentDiagnostics = currentModel ? diagnostics : null
+    const caveat = splitCaveat(currentDiagnostics?.caveat)
+    const placeboTested = currentDiagnostics?.placebo?.tested ?? 0
     const candidates = (currentDiagnostics?.candidates ?? []).filter(
       (candidate) =>
         candidate.outcome !== 'ef' && !RETIRED_FINDER_CANDIDATES.has(candidate.name)
@@ -424,6 +474,13 @@ export function InsightsView(): ReactElement {
       ...family,
       model: currentModel,
       diagnostics: currentDiagnostics,
+      caveatSummary: caveat.summary,
+      methodNotes:
+        placeboTested > 0
+          ? [...caveat.notes, 'A real candidate whose time-shifted decoy also passes is suppressed.']
+          : caveat.notes,
+      placeboTested,
+      placeboPassed: currentDiagnostics?.placebo?.signal_count ?? 0,
       candidates,
       surfaced: candidates.filter(
         (candidate) => candidate.status === 'signal' || candidate.status === 'watch'
@@ -513,15 +570,17 @@ export function InsightsView(): ReactElement {
                   <small>{family.detail}</small>
                 </span>
                 {family.model && (
-                  <span className="tabular-nums">{family.candidates.length} candidates</span>
+                  <span className="insights-finder-family-count tabular-nums">
+                    {family.candidates.length} candidates
+                  </span>
                 )}
               </div>
               {!family.model ? (
                 <p className="insights-finder-empty">
-                  This family will populate on the next nightly metrics run. Candidates remain
-                  dormant until they have at least 60 usable observations.
+                  Fills in after the next nightly metrics run, for candidates with at least 60
+                  usable observations.
                   {family.key === 'workout' &&
-                    ' Workout inference specifically needs 60 distinct workout dates; same-day sessions share recovery context.'}
+                    ' Workout candidates need 60 distinct workout dates, since same-day sessions share recovery context.'}
                 </p>
               ) : family.surfaced.length === 0 ? (
                 <div className="insights-finder-empty">
@@ -550,10 +609,12 @@ export function InsightsView(): ReactElement {
                         <div>
                           <dt>{candidate.kind === 'cyclic' ? 'Timing effect' : 'Adjusted r'}</dt>
                           <dd className="tabular-nums">
-                            {(candidate.kind === 'cyclic'
-                              ? candidate.effect_size
-                              : candidate.partial_r
-                            )?.toFixed(2) ?? '—'}
+                            {fmtSigned(
+                              candidate.kind === 'cyclic'
+                                ? candidate.effect_size
+                                : candidate.partial_r,
+                              2
+                            )}
                           </dd>
                         </div>
                         <div>
@@ -574,20 +635,19 @@ export function InsightsView(): ReactElement {
                   ))}
                 </div>
               )}
-              <p className="insights-caption">
-                {family.diagnostics?.caveat ??
-                  'Single-person observational data. Screening reduces common false positives; it cannot establish causality.'}
-              </p>
-              {(family.diagnostics?.placebo?.tested ?? 0) > 0 && (
-                <p className="insights-calibration">
-                  Null calibration:{' '}
-                  <strong>
-                    {family.diagnostics?.placebo?.signal_count ?? 0}/
-                    {family.diagnostics?.placebo?.tested ?? 0}
-                  </strong>{' '}
-                  shifted candidates fired. Any matching real candidate is suppressed.
-                </p>
-              )}
+              <div className="insights-finder-foot">
+                <p className="insights-caption">{family.caveatSummary}</p>
+                {family.placeboTested > 0 && (
+                  <p className="insights-calibration">
+                    Null calibration:{' '}
+                    <strong className="tabular-nums">
+                      {family.placeboPassed}/{family.placeboTested}
+                    </strong>{' '}
+                    time-shifted decoys passed the same gates.
+                  </p>
+                )}
+                <MethodNotes notes={family.methodNotes} />
+              </div>
             </section>
           ))}
         </div>
@@ -674,11 +734,11 @@ export function InsightsView(): ReactElement {
                       title={
                         cell.rank_disagree
                           ? 'Pearson and rank correlation disagree; inspect for outliers or nonlinearity.'
-                          : `Pearson r ${cell.r.toFixed(2)}`
+                          : `Pearson r ${fmtSigned(cell.r, 2)}`
                       }
                       onClick={() => setSelected(cell)}
                     >
-                      {cell.r.toFixed(2)}
+                      {fmtSigned(cell.r, 2)}
                       {cell.rank_disagree && <span aria-label="rank robustness warning">†</span>}
                     </button>
                   )
@@ -687,15 +747,10 @@ export function InsightsView(): ReactElement {
             ))}
           </div>
           <p className="insights-caption">
-            Pearson r, teal positive / violet negative. Cells need ≥20 paired days; single-person
-            data — read as hypotheses, not conclusions. p is autocorrelation-corrected (these are
-            smoothed daily series — the effective sample is far smaller than the day count); q is
-            the false-discovery rate across the whole grid, the number to trust before believing
-            any single cell. A † marks Pearson/rank disagreement, often an outlier or nonlinear
-            relationship. Workout-day load excludes rest-day zeroes; lag moves the driver back from
-            each measured workout day. RHR and HRV are finalized full-day aggregates, so their
-            same-day cells are withheld; only prior-day values can precede performance.
+            Pearson r: teal positive, violet negative, † where rank correlation disagrees.
+            Single-person data, so read these as hypotheses, not conclusions.
           </p>
+          <MethodNotes notes={MATRIX_NOTES} />
 
           {selected && (
             <ChartCard
@@ -703,12 +758,12 @@ export function InsightsView(): ReactElement {
               span={12}
               headerRight={
                 <span className="insights-scatter-meta tabular-nums">
-                  r {selected.r.toFixed(2)} · n {selected.n}
+                  r {fmtSigned(selected.r, 2)} · n {selected.n}
                   {selected.n_eff != null && ` (eff ${Math.round(selected.n_eff)})`} · p{' '}
                   {selected.p_value < 0.001 ? '<0.001' : selected.p_value.toFixed(3)}
                   {selected.q_value != null &&
                     ` · q ${selected.q_value < 0.001 ? '<0.001' : selected.q_value.toFixed(3)}`}
-                  {selected.spearman_r != null && ` · ρ ${selected.spearman_r.toFixed(2)}`}
+                  {selected.spearman_r != null && ` · ρ ${fmtSigned(selected.spearman_r, 2)}`}
                 </span>
               }
             >

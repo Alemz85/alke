@@ -97,7 +97,10 @@
 }
 
 .insights-finder-family {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  container: finder-family / inline-size;
 }
 
 .insights-finder-family + .insights-finder-family {
@@ -127,12 +130,28 @@
 .insights-finder-family-head > .tabular-nums {
   color: var(--color-text-tertiary);
   font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line-height);
+}
+
+.insights-finder-family-count {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.insights-finder-foot {
+  margin-top: auto;
+  padding-top: var(--space-md);
+}
+
+.insights-finder-foot .insights-caption {
+  margin: 0;
 }
 
 .insights-calibration {
-  margin: var(--space-xs) 0 0;
+  margin: var(--space-xxs) 0 0;
   color: var(--color-text-tertiary);
   font-size: var(--type-caption-size);
+  line-height: 1.4;
 }
 
 .insights-calibration strong {
@@ -165,16 +184,20 @@
   color: var(--color-text);
 }
 
+/* One grid for every result in a family, shared through subgrid, so the stat
+   columns line up row to row whatever each row's numbers are. */
 .insights-finder-results {
-  display: flex;
-  flex-direction: column;
-  margin-top: var(--space-md);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, max-content);
+  column-gap: var(--space-lg);
+  margin-top: var(--space-xs);
 }
 
 .insights-finder-result {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-lg);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
   padding: var(--space-md) 0;
   border-bottom: 1px solid var(--color-divider-soft);
 }
@@ -189,6 +212,12 @@
   margin: var(--space-xxs) 0 0;
   color: var(--color-text-tertiary);
   font-size: var(--type-caption-size);
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.insights-finder-result h3 {
+  text-wrap: balance;
 }
 
 .insights-finder-status {
@@ -208,8 +237,8 @@
 
 .insights-finder-result dl {
   display: grid;
-  grid-template-columns: repeat(3, auto);
-  gap: var(--space-lg);
+  grid-column: 2 / -1;
+  grid-template-columns: subgrid;
   margin: 0;
 }
 
@@ -222,13 +251,78 @@
 .insights-finder-result dt {
   color: var(--color-text-tertiary);
   font-size: var(--type-label-size);
+  letter-spacing: var(--type-label-letter-spacing);
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .insights-finder-result dd {
   margin: 0;
   color: var(--color-text);
   font-size: var(--type-body-md-size);
+}
+
+/* Narrow family column: the stats move under the title instead of squeezing it. */
+@container finder-family (max-width: 560px) {
+  .insights-finder-results {
+    grid-template-columns: repeat(3, max-content) minmax(0, 1fr);
+  }
+
+  .insights-finder-result > div:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .insights-finder-result dl {
+    grid-column: 1 / 4;
+    margin-top: var(--space-sm);
+  }
+}
+
+.insights-method {
+  margin-top: var(--space-xs);
+  color: var(--color-text-tertiary);
+  font-size: var(--type-caption-size);
+  line-height: 1.45;
+}
+
+.insights-method summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius-sm);
+}
+
+.insights-method summary::-webkit-details-marker {
+  display: none;
+}
+
+.insights-method summary:hover {
+  color: var(--color-text);
+}
+
+.insights-method summary svg {
+  transform: rotate(-90deg);
+  transition: transform 160ms ease;
+}
+
+.insights-method[open] summary svg {
+  transform: none;
+}
+
+.insights-method ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxs);
+  max-width: 72ch;
+  margin: var(--space-xs) 0 0;
+  padding-left: 18px;
+}
+
+.insights-method li {
+  text-wrap: pretty;
 }
 
 .insights-matrix-head {
@@ -246,10 +340,6 @@
   .insights-gates span + span {
     border-top: 1px solid var(--color-divider-soft);
     border-left: 0;
-  }
-
-  .insights-finder-result {
-    grid-template-columns: 1fr;
   }
 
   .insights-finder-family + .insights-finder-family {
