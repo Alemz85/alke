@@ -312,6 +312,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.deleteHabit, (_event, id: string) =>
     offlineWrites.run('deleteHabit', [id])
   )
+  ipcMain.handle(IPC_CHANNELS.promoteHabitVersion, (_event, id: string) =>
+    db.promoteHabitVersion(id)
+  )
   ipcMain.handle(IPC_CHANNELS.getExercises, () => db.getExercises())
   ipcMain.handle(IPC_CHANNELS.addExercise, (_event, name: string, bodyPart: GymBodyPart | null) =>
     offlineWrites.run('addExercise', [name, bodyPart])

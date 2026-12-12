@@ -2329,7 +2329,7 @@ export function InjuriesView(): ReactElement {
               </div>
             )}
           </section>
-          <ArchivedHabits todayYMD={todayYMD} />
+          <ArchivedHabits />
         </>
       )}
     </div>

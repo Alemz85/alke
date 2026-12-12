@@ -214,6 +214,17 @@ def test_full_snapshot_covers_the_frame(named_queries):
     assert "Old: treat it as history" in text
 
 
+def test_a_locked_next_habit_version_shows_its_unlock_progress(named_queries):
+    rows = fixtures()
+    rows["upcoming_habits"] = [{"id": "habit-v2", "name": "Invented stretching", "family_id": HABIT_ID,
+                                "version": 2, "unlock_rule": {"weeks": 4, "min_per_week": 1,
+                                                              "note": "an invented condition"}}]
+    rows["items"][1]["family_id"] = HABIT_ID
+    text = full(rows)
+    assert "Next version: Invented stretching v2 (`habit-v2`), unlocks after 4 weeks in a row at 1+ days" in text
+    assert "also: an invented condition" in text
+
+
 def test_a_failed_query_blanks_only_its_section(named_queries):
     text = full(fail=("gym",))
     assert "Some sections failed to load: gym." in text

@@ -134,3 +134,104 @@ export function habitFormError(name: string, target: number): string | null {
   if (!Number.isInteger(target) || target < 1 || target > 7) return 'Pick 1 to 7 days a week.'
   return null
 }
+
+// ── detail view: month calendar and statistics ────────────────────────────────
+
+export const MONTH_LABEL = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+function ymd(year: number, month: number, day: number): string {
+  return `${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate()
+}
+
+/** The month's cells, Monday first: null for the blanks before the 1st. */
+export function monthCells(year: number, month: number): (string | null)[] {
+  const first = ymd(year, month, 1)
+  const lead = (new Date(`${first}T00:00:00Z`).getUTCDay() + 6) % 7
+  const cells: (string | null)[] = Array.from({ length: lead }, () => null)
+  for (let d = 1; d <= daysInMonth(year, month); d++) cells.push(ymd(year, month, d))
+  while (cells.length % 7 !== 0) cells.push(null)
+  return cells
+}
+
+export interface HabitMonthStats {
+  done: number
+  /** Days of the month so far (the whole month once it is over). */
+  elapsed: number
+  /** Average ticked days per week over the elapsed part of the month. */
+  perWeek: number
+  /** Weeks starting this month that reached the target, out of weeksCounted. */
+  weeksAtTarget: number
+  weeksCounted: number
+}
+
+export function monthStats(
+  days: Set<string> | undefined,
+  year: number,
+  month: number,
+  todayYMD: string,
+  target: number | null
+): HabitMonthStats {
+  const first = ymd(year, month, 1)
+  const last = ymd(year, month, daysInMonth(year, month))
+  const end = last < todayYMD ? last : todayYMD
+  if (first > todayYMD) return { done: 0, elapsed: 0, perWeek: 0, weeksAtTarget: 0, weeksCounted: 0 }
+  const elapsed = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / 86_400_000) + 1
+  let done = 0
+  for (const day of days ?? []) if (day >= first && day <= end) done++
+  let weeksAtTarget = 0
+  let weeksCounted = 0
+  const thisWeek = isoWeekStart(todayYMD)
+  for (let monday = isoWeekStart(first); monday <= end; monday = shiftYMD(monday, 7)) {
+    if (monday < first) continue
+    const reached = target != null && countInWeek(days, monday) >= target
+    // An unfinished week counts only once it has reached the target.
+    if (monday === thisWeek && !reached) continue
+    weeksCounted++
+    if (reached) weeksAtTarget++
+  }
+  return { done, elapsed, perWeek: elapsed > 0 ? (done / elapsed) * 7 : 0, weeksAtTarget, weeksCounted }
+}
+
+export interface HabitYearStats {
+  /** Finished weeks averaged (up to 52, from the habit's first week). */
+  weeks: number
+  perWeek: number
+  /** Share of those weeks at target, or null with no target or no weeks. */
+  atTargetShare: number | null
+  /** Ticked days in the last 365 days. */
+  total: number
+}
+
+export function yearStats(
+  days: Set<string> | undefined,
+  todayYMD: string,
+  target: number | null,
+  firstDayYMD: string | null
+): HabitYearStats {
+  const thisWeek = isoWeekStart(todayYMD)
+  const firstWeek = firstDayYMD ? isoWeekStart(firstDayYMD) : shiftYMD(thisWeek, -7 * 52)
+  let weeks = 0
+  let ticks = 0
+  let atTarget = 0
+  for (let i = 1; i <= 52; i++) {
+    const monday = shiftYMD(thisWeek, -7 * i)
+    if (monday < firstWeek) break
+    const n = countInWeek(days, monday)
+    weeks++
+    ticks += n
+    if (target != null && n >= target) atTarget++
+  }
+  const yearAgo = shiftYMD(todayYMD, -364)
+  let total = 0
+  for (const day of days ?? []) if (day >= yearAgo && day <= todayYMD) total++
+  return {
+    weeks,
+    perWeek: weeks > 0 ? ticks / weeks : 0,
+    atTargetShare: weeks > 0 && target != null ? atTarget / weeks : null,
+    total
+  }
+}

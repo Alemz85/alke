@@ -404,6 +404,24 @@ export interface RecoveryPlanItem {
   exercise_id: string | null
   created_at: string | null
   updated_at: string | null
+  // Habit versions (migration 20261212130000). Optional: a database without
+  // the migration omits them, and every habit then reads as its own v1.
+  // Versions of one habit share family_id (null = the row's own id); exactly
+  // one is current (active). See habitVersionState in lib/habits.ts.
+  family_id?: string | null
+  version?: number
+  // An upcoming version's lock: `weeks` finished weeks in a row with at least
+  // `min_per_week` ticked days (across the family) before it can be started.
+  unlock_rule?: HabitUnlockRule | null
+  // The day this version became current; null for an original v1.
+  started_on?: string | null
+}
+
+export interface HabitUnlockRule {
+  weeks: number
+  min_per_week: number
+  // A further condition the user judges for themselves, shown as text.
+  note?: string
 }
 
 // A standalone habit is a RecoveryPlanItem with injury_id null and kind 'habit'.
@@ -798,6 +816,9 @@ export interface HealthApi {
   addHabit(habit: NewHabit): Promise<QueueableWriteResult<RecoveryPlanItem>>
   updateHabit(id: string, patch: HabitPatch): Promise<QueueableWriteResult<RecoveryPlanItem>>
   deleteHabit(id: string): Promise<QueueableWriteResult<void>>
+  // Start an upcoming habit version: it becomes current today, the version
+  // before it is retired. Online only; refuses while its unlock rule is unmet.
+  promoteHabitVersion(id: string): Promise<RecoveryPlanItem>
   getExercises(): Promise<Exercise[]>
   addExercise(name: string, bodyPart: GymBodyPart | null): Promise<QueueableWriteResult<Exercise>>
   getGymTemplates(): Promise<GymTemplate[]>
@@ -913,6 +934,7 @@ export const IPC_CHANNELS = {
   addHabit: 'db:addHabit',
   updateHabit: 'db:updateHabit',
   deleteHabit: 'db:deleteHabit',
+  promoteHabitVersion: 'db:promoteHabitVersion',
   getExercises: 'db:getExercises',
   addExercise: 'db:addExercise',
   getGymTemplates: 'db:getGymTemplates',

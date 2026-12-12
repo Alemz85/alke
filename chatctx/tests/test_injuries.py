@@ -440,6 +440,37 @@ def test_plan_update_creates_exercise_when_create_flag_set(monkeypatch):
     assert patch_call["body"]["exercise_id"] == "new-ex"
 
 
+def test_plan_update_steps_file_validates_the_steps_alone(monkeypatch, tmp_path):
+    """agent_log #56: --steps-file validated through a synthetic exercise item
+    with no catalog link, so it failed the plan contract's own catalog check
+    whatever steps were passed."""
+    calls = []
+
+    def request(method, path, **kwargs):
+        calls.append((method, path, kwargs))
+        return []
+
+    steps = tmp_path / "steps.json"
+    steps.write_text(json.dumps([
+        {"name": " 90/90 hold ", "sets": 2, "duration_seconds": 45, "per_side": True},
+        {"name": "Ankle circles", "reps": 10},
+    ]))
+    monkeypatch.setattr(injuries, "_request", request)
+    injuries.cmd_plan_update(plan_update_args(steps_file=str(steps)))
+
+    body = next(kw for method, path, kw in calls if method == "PATCH")["body"]
+    assert [s["name"] for s in body["steps"]] == ["90/90 hold", "Ankle circles"]
+    assert body["steps"][0]["duration_seconds"] == 45 and body["steps"][1]["reps"] == 10
+
+
+def test_plan_update_steps_file_still_rejects_a_bad_step(monkeypatch, tmp_path):
+    steps = tmp_path / "steps.json"
+    steps.write_text(json.dumps([{"name": "Hold", "reps": 5, "duration_seconds": 30}]))
+    monkeypatch.setattr(injuries, "_request", lambda *a, **k: [])
+    with pytest.raises(SystemExit, match="exactly one dose measure"):
+        injuries.cmd_plan_update(plan_update_args(steps_file=str(steps)))
+
+
 def test_plan_update_unlink_with_none_does_not_require_create_flag(monkeypatch):
     calls = []
 
@@ -1077,8 +1108,9 @@ def test_habits_lists_this_weeks_days(monkeypatch, capsys):
         if path == "recovery_plan_items":
             return [{"id": "habit-1", "name": "Morning mobility", "weekly_target": 5,
                      "note": "a|b", "active": True}]
-        # Wednesday 2026-07-15: the week runs Mon 13 to Sun 19.
-        assert kwargs["params"]["done_date"] == "gte.2026-07-13"
+        # Wednesday 2026-07-15: the week runs Mon 13 to Sun 19; a year of
+        # history is read for unlock rules.
+        assert kwargs["params"]["done_date"] == "gte.2025-07-07"
         return [{"item_id": "habit-1", "done_date": "2026-07-13"},
                 {"item_id": "habit-1", "done_date": "2026-07-15"}]
 
@@ -1086,4 +1118,108 @@ def test_habits_lists_this_weeks_days(monkeypatch, capsys):
     injuries.cmd_habits(Namespace())
     out = capsys.readouterr().out
     assert "week 2026-07-13 to 2026-07-19" in out
-    assert "| habit-1 | Morning mobility | 2 | 5 | yes | Mon, Wed | a\\|b | True |" in out
+    assert "| habit-1 | Morning mobility | v1 | current | 2 | 5 | yes | Mon, Wed | a\\|b |" in out
+
+
+# ── habit versions ────────────────────────────────────────────────────────────
+
+V1 = {"id": "v1", "name": "Stretching", "weekly_target": 4, "note": "stage 1", "active": True,
+      "family_id": None, "version": 1, "started_on": None, "steps": [{"name": "Hold", "duration_seconds": 30}],
+      "exercise_id": "ex-1", "unlock_rule": None}
+V2 = {"id": "v2", "name": "Stretching", "weekly_target": 4, "note": "stage 2", "active": False,
+      "family_id": "v1", "version": 2, "started_on": None, "steps": None, "exercise_id": "ex-1",
+      "unlock_rule": {"weeks": 2, "min_per_week": 3}}
+
+
+def test_version_states():
+    family = [dict(V1, family_id="v1"), V2]
+    assert injuries.habit_version_state(family[0], family) == "current"
+    assert injuries.habit_version_state(V2, family) == "upcoming"
+    started = [dict(V1, family_id="v1", active=False), dict(V2, active=True, started_on="2026-07-20")]
+    assert injuries.habit_version_state(started[0], started) == "retired"
+    assert injuries.habit_version_state(started[1], started) == "current"
+
+
+def test_weeks_at_minimum_counts_finished_weeks_and_a_reached_current_week():
+    # Wed 2026-07-15. Weeks of 6 Jul and 29 Jun have 3 days each; this week 1.
+    days = {"2026-07-06", "2026-07-07", "2026-07-08", "2026-06-29", "2026-06-30", "2026-07-01",
+            "2026-07-13"}
+    assert injuries.weeks_at_minimum(days, 3, "2026-07-15") == 2
+    assert injuries.weeks_at_minimum(days | {"2026-07-14", "2026-07-15"}, 3, "2026-07-15") == 3
+
+
+def _version_args(**overrides):
+    args = {"id": "v1", "name": None, "target": None, "note": "stage 2", "steps_file": None,
+            "exercise": None, "unlock_weeks": 4, "unlock_min": 3, "unlock_note": "and sit in half lotus"}
+    args.update(overrides)
+    return Namespace(**args)
+
+
+def test_habit_version_creates_a_locked_next_version_in_the_family(monkeypatch, capsys):
+    def responses(method, path, kwargs):
+        if method == "GET":
+            return [dict(V1)]
+        if method == "POST":
+            return [{"id": "new-v2"}]
+        return []
+
+    calls = _habit_requests(monkeypatch, responses)
+    injuries.cmd_habit_version(_version_args())
+    patch = next(kw for m, p, kw in calls if m == "PATCH")
+    assert patch["body"] == {"family_id": "v1"}  # the original joins its own family
+    body = next(kw for m, p, kw in calls if m == "POST")["body"]
+    assert body["family_id"] == "v1" and body["version"] == 2 and body["active"] is False
+    assert body["unlock_rule"] == {"weeks": 4, "min_per_week": 3, "note": "and sit in half lotus"}
+    assert body["steps"] == V1["steps"] and body["exercise_id"] == "ex-1"
+    assert "Stretching v2 (upcoming)" in capsys.readouterr().out
+
+
+def test_habit_version_refuses_a_second_upcoming_version(monkeypatch):
+    _habit_requests(monkeypatch, lambda m, p, kw: [dict(V1, family_id="v1"), dict(V2)] if m == "GET" else [])
+    with pytest.raises(SystemExit, match="already has an upcoming version"):
+        injuries.cmd_habit_version(_version_args())
+
+
+def _promote_responses(checks):
+    def responses(method, path, kwargs):
+        if method == "GET" and path == "recovery_plan_items":
+            return [dict(V1, family_id="v1"), dict(V2)]
+        if method == "GET" and path == "plan_item_checks":
+            return checks
+        return []
+    return responses
+
+
+def test_habit_promote_refuses_while_locked(monkeypatch):
+    _habit_requests(monkeypatch, _promote_responses([]), today="2026-07-15")
+    with pytest.raises(SystemExit, match="locked: 0/2 weeks at 3\\+"):
+        injuries.cmd_habit_promote(Namespace(id="v2", force=False))
+
+
+def test_habit_promote_starts_the_version_once_unlocked(monkeypatch, capsys):
+    days = ["2026-07-06", "2026-07-07", "2026-07-08", "2026-06-29", "2026-06-30", "2026-07-01"]
+    checks = [{"item_id": "v1", "done_date": d} for d in days]
+    calls = _habit_requests(monkeypatch, _promote_responses(checks), today="2026-07-15")
+    injuries.cmd_habit_promote(Namespace(id="v2", force=False))
+    patches = [(kw["params"]["id"], kw["body"]) for m, p, kw in calls if m == "PATCH"]
+    assert patches[0][0] == "eq.v1" and patches[0][1]["active"] is False
+    assert patches[1][0] == "eq.v2" and patches[1][1]["active"] is True
+    assert patches[1][1]["started_on"] == "2026-07-15"
+
+
+def test_habit_promote_force_skips_the_lock(monkeypatch):
+    calls = _habit_requests(monkeypatch, _promote_responses([]), today="2026-07-15")
+    injuries.cmd_habit_promote(Namespace(id="v2", force=True))
+    assert any(kw["body"].get("active") is True for m, p, kw in calls if m == "PATCH")
+
+
+def test_habit_update_writes_steps_and_unlock_rule(monkeypatch, tmp_path):
+    steps = tmp_path / "steps.json"
+    steps.write_text(json.dumps([{"name": "Cossack squat", "sets": 2, "reps": 6, "per_side": True}]))
+    calls = _habit_requests(monkeypatch, lambda *_: [{"id": "v2"}])
+    injuries.cmd_habit_update(Namespace(id="v2", name=None, target=None, note=None, active=None,
+                                        steps_file=str(steps), exercise=None,
+                                        unlock_weeks=4, unlock_min=3, unlock_note=None))
+    body = calls[0][2]["body"]
+    assert body["steps"][0]["name"] == "Cossack squat"
+    assert body["unlock_rule"] == {"weeks": 4, "min_per_week": 3}

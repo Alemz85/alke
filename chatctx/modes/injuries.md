@@ -31,7 +31,10 @@ python3 injuries.py check <item_id> [--date YYYY-MM-DD]     # default: the user'
 python3 injuries.py uncheck <item_id> [--date YYYY-MM-DD]
 python3 injuries.py habits
 python3 injuries.py habit-add --name ".." --target 1-7 [--note ".."]
-python3 injuries.py habit-update <item_id> [--name ".."] [--target 1-7] [--note ".."|none] [--active true|false]
+python3 injuries.py habit-update <item_id> [--name ".."] [--target 1-7] [--note ".."|none] [--active true|false] [--steps-file steps.json|none] [--exercise "<catalog name>"|none] [--unlock-weeks N --unlock-min K [--unlock-note ".."]]
+python3 injuries.py habit-versions <item_id>
+python3 injuries.py habit-version <current_item_id> [--name ".."] [--target 1-7] [--note ".."] [--steps-file steps.json] [--exercise ".."] [--unlock-weeks N --unlock-min K [--unlock-note ".."]]
+python3 injuries.py habit-promote <upcoming_item_id> [--force]
 ```
 
 It writes only to `injuries`, `injury_notes`, `recovery_plan_items`, and `plan_item_checks`. The current injuries, their constraints, and their plans live in these tables — start from `injuries.py list`, and check before adding anything (don't duplicate what's already logged).
@@ -51,6 +54,13 @@ When to act, without being asked:
 ### Standalone habits
 
 A habit that belongs to no injury lives in the same table with `injury_id` null. Use the `habit-*` verbs for these; `plan-add` always needs an injury and is for rehab plans. Keep them few and named the way the user names them ("Morning mobility", not a clinical label), put the dose, cue or video link in `--note`, and set `--target` to the days a week the user actually intends, not an ideal. Archive with `habit-update <id> --active false` when they drop one: history keeps its checks. A habit is not rehab adherence: never score it with the injury thresholds or read a missed week as a setback.
+
+The `--note` is the habit's **description, and the user reads it**: the card shows its first lines and the habit's detail view shows all of it. Write it to them, in plain words (what the routine is, how to do it, any caution), never as a log of your reasoning or the habit's history; that belongs in a handoff or an injury note. A routine's movements go in structured steps (`--steps-file`, the same step format as plan items), which the detail view renders as a table.
+
+**Versions.** A habit can have versions, like a Gym template: rows sharing a `family_id`, numbered `version`, exactly one current (active). Ticks stay on the version they were made on and are **summed across the family**, so a new version keeps the whole history. Use this when the routine itself changes stage (a stage-2 stretching routine, a harder progression), not for small edits, which go through `habit-update` in place.
+- `habit-version` creates the next version as UPCOMING: inactive, not started, usually with an unlock rule — `--unlock-weeks N --unlock-min K` means N weeks in a row with at least K ticked days across the family, and `--unlock-note` holds any further condition the user judges for themselves ("can hold the deepest position without pain"). Only one upcoming version at a time; edit it with `habit-update`.
+- The app shows the unlock progress on the card and in the detail view, and a Start button once the rule is met. `habit-promote` starts it from the chat: it refuses while the rule is unmet. Pass `--force` only when the user asks to start early.
+- When the user designs a next stage with you, write it as an upcoming version straight away rather than parking it in a note: a parked design is invisible to them and to the next session.
 
 ### Agreed next steps — a decision is not saved until it is written
 

@@ -1,14 +1,21 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from 'react'
 import { useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
-import { Archive, ArrowUpRight, Check, ChevronLeft, ChevronRight, Pencil, Plus } from 'lucide-react'
+import { Archive, ArrowUpRight, Check, ChevronLeft, ChevronRight, Lock, Pencil, Plus } from 'lucide-react'
 import type { HabitPatch, NewHabit, PlanItemCheck, RecoveryPlanItem } from '@shared/types'
+import {
+  doneDaysByFamily,
+  habitFamilies,
+  habitFamilyId,
+  habitVersion,
+  habitVersionState,
+  unlockProgress
+} from '@shared/habitVersions'
 import { applyPlanCheckOptimistic } from '../lib/offlineOptimistic'
 import { isQueuedWriteReceipt, replaceById } from '../lib/optimisticEntities'
 import { isoWeekStart, shiftYMD } from '../lib/injuryStats'
 import {
   OPTIMISTIC_HABIT_PREFIX,
   countInWeek,
-  doneDaysByHabit,
   habitFormError,
   isOptimisticHabit,
   linkHost,
@@ -19,6 +26,7 @@ import {
   weekDays,
   weekLabel
 } from '../lib/habits'
+import { HabitDetailModal } from './HabitDetailModal'
 import './HabitsSection.css'
 
 /**
@@ -39,13 +47,14 @@ function restore(queryClient: ReturnType<typeof useQueryClient>, snapshots: Snap
 
 // ── data ──────────────────────────────────────────────────────────────────────
 
-function useHabitData(todayYMD: string): {
+function useHabitData(): {
   habits: RecoveryPlanItem[]
   checks: PlanItemCheck[]
   loading: boolean
 } {
-  // A year back covers the week browser and the target streak.
-  const fromDate = shiftYMD(isoWeekStart(todayYMD), -364)
+  // Every tick ever: the detail view's totals and calendar go back to the
+  // habit's first day (a few hundred rows at most).
+  const fromDate = '2000-01-01'
   const habitsQuery = useQuery({
     queryKey: HABITS_KEY,
     queryFn: () => window.api.getHabits(),
@@ -142,7 +151,12 @@ function useHabitMutations() {
     onError: (_error, _variables, context) => restore(queryClient, context?.previous)
   })
 
-  return { add, update, remove, check }
+  const promote = useMutation({
+    mutationFn: (id: string) => window.api.promoteHabitVersion(id),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['habits'] })
+  })
+
+  return { add, update, remove, check, promote }
 }
 
 // ── form (add and edit) ───────────────────────────────────────────────────────
@@ -229,20 +243,24 @@ function HabitForm({
 
 function HabitCard({
   habit,
+  family,
   days,
   weekStart,
   todayYMD,
   onToggle,
   onEdit,
-  onArchive
+  onArchive,
+  onOpen
 }: {
   habit: RecoveryPlanItem
+  family: RecoveryPlanItem[]
   days: Set<string> | undefined
   weekStart: string
   todayYMD: string
   onToggle: (dateYMD: string, done: boolean) => void
   onEdit: () => void
   onArchive: () => void
+  onOpen: () => void
 }): ReactElement {
   const target = habit.weekly_target ?? 7
   const count = countInWeek(days, weekStart)
@@ -260,6 +278,13 @@ function HabitCard({
     (habit.created_at ?? '').slice(0, 10) >= thisWeekStart &&
     ![...(days ?? [])].some((day) => day < thisWeekStart)
 
+  const upcoming = family.find((v) => habitVersionState(v, family) === 'upcoming')
+  const progress = upcoming ? unlockProgress(upcoming.unlock_rule, days, todayYMD) : null
+  const stop = (handler: () => void) => (e: { stopPropagation: () => void }) => {
+    e.stopPropagation()
+    handler()
+  }
+
   let caption: string
   if (!isThisWeek) caption = reached ? 'Target reached' : `${target - count} short of the target`
   else if (streak >= 2) caption = `${streak} weeks in a row at target`
@@ -267,18 +292,23 @@ function HabitCard({
   else caption = `Last week ${lastWeek} of ${target}`
 
   return (
-    <div className="habit-card">
+    <div className="habit-card habit-card--openable" onClick={onOpen}>
       <div className="habit-card-head">
-        <h3 className="habit-name">{habit.name}</h3>
+        <h3 className="habit-name">
+          <button type="button" className="habit-name-btn" onClick={stop(onOpen)}>
+            {habit.name}
+          </button>
+          {family.length > 1 && <span className="habit-version-badge">v{habitVersion(habit)}</span>}
+        </h3>
         <div className="habit-card-tools">
-          <button type="button" className="habit-icon-btn" aria-label={`Edit ${habit.name}`} onClick={onEdit}>
+          <button type="button" className="habit-icon-btn" aria-label={`Edit ${habit.name}`} onClick={stop(onEdit)}>
             <Pencil size={14} strokeWidth={1.75} />
           </button>
           <button
             type="button"
             className="habit-icon-btn"
             aria-label={`Archive ${habit.name}`}
-            onClick={onArchive}
+            onClick={stop(onArchive)}
           >
             <Archive size={14} strokeWidth={1.75} />
           </button>
@@ -287,9 +317,15 @@ function HabitCard({
 
       {(text || url) && (
         <p className="habit-note">
-          {text}
+          {text && <span className="habit-note-text">{text}</span>}
           {url && (
-            <a className="habit-link" href={url} target="_blank" rel="noreferrer">
+            <a
+              className="habit-link"
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+            >
               {linkHost(url)}
               <ArrowUpRight size={12} strokeWidth={2} aria-hidden="true" />
             </a>
@@ -304,6 +340,16 @@ function HabitCard({
         </span>
       </div>
       <p className="habit-caption">{caption}</p>
+      {upcoming && (
+        <p className="habit-next">
+          {progress && !progress.eligible && <Lock size={12} strokeWidth={2} aria-hidden="true" />}
+          {progress
+            ? progress.eligible
+              ? `v${habitVersion(upcoming)} unlocked: open to start it`
+              : `v${habitVersion(upcoming)} unlocks after ${progress.needed} weeks at ${upcoming.unlock_rule?.min_per_week}+ (${progress.done} so far)`
+            : `v${habitVersion(upcoming)} ready when you are`}
+        </p>
+      )}
 
       <div className="habit-days" role="group" aria-label={`${habit.name}, days done`}>
         {weekDays(weekStart).map((day) => {
@@ -318,7 +364,7 @@ function HabitCard({
               aria-pressed={done}
               aria-label={`${label} ${day}${done ? ', done' : ''}`}
               disabled={future || pendingSave}
-              onClick={() => onToggle(day, !done)}
+              onClick={stop(() => onToggle(day, !done))}
             >
               <span className="habit-day-name">{label.slice(0, 1)}</span>
               <span className="habit-day-mark" aria-hidden="true">
@@ -335,20 +381,23 @@ function HabitCard({
 // ── section ───────────────────────────────────────────────────────────────────
 
 export function HabitsSection({ todayYMD }: { todayYMD: string }): ReactElement {
-  const { habits, checks, loading } = useHabitData(todayYMD)
-  const { add, update, check } = useHabitMutations()
+  const { habits, checks, loading } = useHabitData()
+  const { add, update, check, promote } = useHabitMutations()
   const thisWeek = isoWeekStart(todayYMD)
   const [weekStart, setWeekStart] = useState(thisWeek)
   const [adding, setAdding] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [openFamilyId, setOpenFamilyId] = useState<string | null>(null)
 
   // Today can move (the user's timezone loads after first paint, or midnight
   // passes with the app open): follow it back to the current week.
   useEffect(() => setWeekStart(thisWeek), [thisWeek])
 
   const active = habits.filter((habit) => habit.active)
-  const daysByHabit = useMemo(() => doneDaysByHabit(checks), [checks])
+  const families = useMemo(() => habitFamilies(habits), [habits])
+  const daysByFamily = useMemo(() => doneDaysByFamily(checks, habits), [checks, habits])
   const oldestWeek = shiftYMD(thisWeek, -364)
+  const openFamily = openFamilyId ? (families.get(openFamilyId) ?? null) : null
 
   return (
     <section className="habits">
@@ -419,12 +468,17 @@ export function HabitsSection({ todayYMD }: { todayYMD: string }): ReactElement 
               <HabitCard
                 key={habit.id}
                 habit={habit}
-                days={daysByHabit.get(habit.id)}
+                family={families.get(habitFamilyId(habit)) ?? [habit]}
+                days={daysByFamily.get(habitFamilyId(habit))}
                 weekStart={weekStart}
                 todayYMD={todayYMD}
                 onToggle={(dateYMD, done) => check.mutate({ itemId: habit.id, dateYMD, done })}
                 onEdit={() => setEditingId(habit.id)}
                 onArchive={() => update.mutate({ id: habit.id, patch: { active: false } })}
+                onOpen={() => {
+                  promote.reset()
+                  setOpenFamilyId(habitFamilyId(habit))
+                }}
               />
             )
           )}
@@ -449,18 +503,42 @@ export function HabitsSection({ todayYMD }: { todayYMD: string }): ReactElement 
           )}
         </div>
       )}
+
+      {openFamily && (
+        <HabitDetailModal
+          family={openFamily}
+          checks={checks.filter((c) => openFamily.some((v) => v.id === c.item_id))}
+          familyDays={daysByFamily.get(openFamilyId!)}
+          todayYMD={todayYMD}
+          onClose={() => setOpenFamilyId(null)}
+          onEdit={() => {
+            const current = openFamily.find((v) => v.active)
+            if (current) setEditingId(current.id)
+            setOpenFamilyId(null)
+          }}
+          onPromote={(id) => promote.mutate(id)}
+          promotePending={promote.isPending}
+          promoteError={promote.error instanceof Error ? promote.error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : null}
+        />
+      )}
     </section>
   )
 }
 
 // ── archived habits (History) ─────────────────────────────────────────────────
 
-export function ArchivedHabits({ todayYMD }: { todayYMD: string }): ReactElement | null {
-  const { habits, checks } = useHabitData(todayYMD)
+export function ArchivedHabits(): ReactElement | null {
+  const { habits, checks } = useHabitData()
   const { update, remove } = useHabitMutations()
   const [confirmId, setConfirmId] = useState<string | null>(null)
-  const archived = habits.filter((habit) => !habit.active)
-  const daysByHabit = useMemo(() => doneDaysByHabit(checks), [checks])
+  const families = useMemo(() => habitFamilies(habits), [habits])
+  const daysByFamily = useMemo(() => doneDaysByFamily(checks, habits), [checks, habits])
+  // A family is archived when none of its versions is current; it is listed
+  // once, by the latest version that has run (an upcoming one never has).
+  const archived = [...families.values()]
+    .filter((family) => !family.some((v) => v.active))
+    .map((family) => [...family].reverse().find((v) => habitVersionState(v, family) !== 'upcoming'))
+    .filter((v): v is RecoveryPlanItem => v != null)
 
   if (archived.length === 0) return null
 
@@ -475,7 +553,7 @@ export function ArchivedHabits({ todayYMD }: { todayYMD: string }): ReactElement
           <li key={habit.id} className="habit-archived-row">
             <span className="habit-archived-name">{habit.name}</span>
             <span className="habit-archived-meta tabular-nums">
-              {daysByHabit.get(habit.id)?.size ?? 0} days logged in the last year
+              {daysByFamily.get(habitFamilyId(habit))?.size ?? 0} days logged
             </span>
             <span className="habit-archived-actions">
               <button

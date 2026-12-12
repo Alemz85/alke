@@ -342,3 +342,66 @@
 .habit-btn--danger {
   color: var(--color-flag-text);
 }
+
+/* ── opening a habit ──────────────────────────────────────────────────────────
+   The whole card opens the habit's detail view (HabitDetailModal); the day
+   toggles, tools and link stop the click. The name is the keyboard route. */
+
+.habit-card--openable {
+  cursor: pointer;
+  transition: background var(--motion-hover);
+}
+
+.habit-card--openable:hover {
+  background: var(--color-surface-hover);
+}
+
+.habit-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.habit-name-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.habit-name-btn:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.habit-version-badge {
+  font-family: var(--font-body);
+  font-size: var(--type-caption-size);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--color-text-tertiary);
+}
+
+/* A long description reads in full in the detail view; the card shows three
+   lines of it. */
+.habit-note-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.habit-next {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  margin: var(--space-xxs) 0 0;
+  font-size: var(--type-caption-size);
+  color: var(--color-text-secondary);
+}

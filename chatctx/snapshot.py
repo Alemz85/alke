@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import re
 import statistics
 import sys
@@ -257,6 +258,8 @@ def workout_note(w: dict, minutes: float | None) -> str:
     end = parse_ts(w.get("end_at"))
     if manual_end and end and manual_end < end and minutes is not None:
         notes.append(f"ended early by hand (watch {num(float(w.get('duration_s') or 0) / 60)} min)")
+    if w.get("walk_vo2max") is not None:
+        notes.append(f"treadmill-walk VO2max ≈ {num(w['walk_vo2max'], 1)}")
     if w.get("manual_avg_watts") is not None:
         notes.append(f"{num(w['manual_avg_watts'])} W")
     if w.get("manual_incline_pct") is not None:
@@ -336,6 +339,9 @@ def build_queries(ctx: Ctx, window_start: dt.date, since: dt.datetime | None = N
             SELECT w.id, w.type, w.start_at, w.end_at, w.duration_s, w.manual_end_at, w.distance_m,
                    w.manual_distance_m, w.manual_avg_watts, w.manual_incline_pct, w.avg_hr,
                    c.trimp, c.time_in_zones, g.city,
+                   -- read through jsonb so the query survives a database where the
+                   -- walk_vo2max migration has not been applied yet
+                   to_jsonb(c)->>'walk_vo2max' AS walk_vo2max,
                    (SELECT s.title FROM gym_sessions s WHERE s.workout_id = w.id
                      ORDER BY s.performed_at LIMIT 1) AS gym_title
             FROM workouts w
@@ -412,10 +418,23 @@ def build_queries(ctx: Ctx, window_start: dt.date, since: dt.datetime | None = N
         "items": """
             SELECT i.id, i.injury_id, i.name, i.kind, i.weekly_target, i.green_min, i.yellow_min,
                    i.start_week, i.phases, i.note, i.target_sets, i.target_reps, i.steps, i.active,
-                   i.created_at, i.updated_at, e.name AS exercise
+                   i.created_at, i.updated_at, e.name AS exercise,
+                   -- habit versions; read through jsonb so the query survives a
+                   -- database without the habit-versions migration
+                   coalesce(to_jsonb(i)->>'family_id', i.id::text) AS family_id,
+                   coalesce((to_jsonb(i)->>'version')::int, 1) AS version
             FROM recovery_plan_items i LEFT JOIN exercises e ON e.id = i.exercise_id
             WHERE i.active
             ORDER BY i.injury_id NULLS LAST, i.start_week, i.kind, i.name""",
+        "upcoming_habits": """
+            SELECT i.id, i.name, coalesce(to_jsonb(i)->>'family_id', i.id::text) AS family_id,
+                   coalesce((to_jsonb(i)->>'version')::int, 1) AS version,
+                   to_jsonb(i)->'unlock_rule' AS unlock_rule, i.updated_at
+            FROM recovery_plan_items i
+            WHERE i.injury_id IS NULL AND NOT i.active
+              AND to_jsonb(i)->>'started_on' IS NULL
+              AND coalesce((to_jsonb(i)->>'version')::int, 1) > 1
+            ORDER BY i.name""",
         "checks": f"""
             SELECT c.item_id, c.done_date, c.source, c.created_at
             FROM plan_item_checks c JOIN recovery_plan_items i ON i.id = c.item_id
@@ -679,6 +698,32 @@ def plan_items_table(items: list[dict], injury: dict | None, data: Data, ctx: Ct
                   "last done", "later steps / gate"], rows)
 
 
+def upcoming_habit_lines(data: Data, ctx: Ctx, habits: list[dict]) -> list[str]:
+    """One line per locked next version of a habit, with its unlock progress
+    (ticks count across the habit's versions)."""
+    lines = []
+    current_by_family = {h.get("family_id") or h["id"]: h for h in habits}
+    for up in data.get("upcoming_habits"):
+        current = current_by_family.get(up.get("family_id"))
+        rule = up.get("unlock_rule") or {}
+        if isinstance(rule, str):
+            rule = json.loads(rule)
+        days = {str(c.get("done_date"))[:10] for c in data.get("checks")
+                if current and c.get("item_id") == current["id"]}
+        if rule.get("weeks") and rule.get("min_per_week"):
+            done = injuries.weeks_at_minimum(days, int(rule["min_per_week"]), ctx.today.isoformat(),
+                                             max_weeks=CHECK_WEEKS)
+            progress = (f"unlocks after {rule['weeks']} weeks in a row at {rule['min_per_week']}+ days: "
+                        f"{min(done, int(rule['weeks']))} so far"
+                        + (" — ELIGIBLE, the user can start it" if done >= int(rule["weeks"]) else ""))
+        else:
+            progress = "no unlock rule"
+        extra = f"; also: {rule['note']}" if rule.get("note") else ""
+        lines.append(f"- Next version: {up.get('name')} v{up.get('version')} (`{up['id']}`), {progress}{extra}. "
+                     "Its routine: `injuries.py habit-versions <id>`.")
+    return lines + ([""] if lines else [])
+
+
 def note_line(note: dict) -> str:
     when = format_entry_date(note)
     pain = f"pain {note['pain_level']}/10" if note.get("pain_level") is not None else "no pain score"
@@ -848,7 +893,10 @@ def section_body_care(data: Data, ctx: Ctx) -> list[str]:
         lines.append("")
     habits = [i for i in items if i.get("injury_id") is None]
     if habits:
-        lines += ["### Standalone habits", "", plan_items_table(habits, None, data, ctx), ""]
+        named = [dict(h, name=f"{h.get('name')} (v{h['version']})") if (h.get("version") or 1) > 1 else h
+                 for h in habits]
+        lines += ["### Standalone habits", "", plan_items_table(named, None, data, ctx), ""]
+        lines += upcoming_habit_lines(data, ctx, habits)
     resolved = [i for i in data.get("injuries") if i.get("status") == "resolved"]
     if resolved:
         lines.append("Resolved recently: " + "; ".join(

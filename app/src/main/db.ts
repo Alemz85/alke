@@ -1,5 +1,11 @@
 import WebSocket from 'ws'
 import { dateKeyInTimeZone } from '@shared/localDate'
+import {
+  doneDaysByFamily,
+  habitFamilyId,
+  habitVersionState,
+  unlockProgress
+} from '@shared/habitVersions'
 
 // supabase-js requires a global WebSocket (native in Node 22+); Electron's
 // bundled Node may be older, so polyfill before the client is created.
@@ -1186,17 +1192,79 @@ function toHabit(row: unknown): RecoveryPlanItem {
   return normalizeNumeric(row as RecoveryPlanItem, RECOVERY_PLAN_ITEM_NUMERIC_KEYS)
 }
 
-/** Every standalone habit, active first, oldest first within each group. */
+// Migration 20261212130000 (habit versions); optional so an older database
+// still loads its habits, each then reading as its own v1.
+const HABIT_COLUMNS = `${RECOVERY_PLAN_ITEM_COLUMNS}, family_id, version, unlock_rule, started_on`
+
+/** Every standalone habit (all versions), active first, oldest first within each group. */
 export async function getHabits(): Promise<RecoveryPlanItem[]> {
-  const { data, error } = await getClient()
-    .from('recovery_plan_items')
-    .select(RECOVERY_PLAN_ITEM_COLUMNS)
-    .is('injury_id', null)
-    .order('active', { ascending: false })
-    .order('created_at', { ascending: true })
+  const supabase = getClient()
+  const { data, error } = await withOptionalColumns<unknown[]>(
+    'recovery_plan_items.habit_versions',
+    HABIT_COLUMNS,
+    RECOVERY_PLAN_ITEM_COLUMNS,
+    (columns) =>
+      supabase
+        .from('recovery_plan_items')
+        .select(columns)
+        .is('injury_id', null)
+        .order('active', { ascending: false })
+        .order('created_at', { ascending: true })
+  )
 
   if (error) throw new Error(`getHabits: ${error.message}`)
   return (data ?? []).map(toHabit)
+}
+
+/**
+ * Start an upcoming habit version: it becomes current from today and every
+ * other active version of its family is retired. Refuses unless the version is
+ * upcoming and its unlock rule is met (the chat can start one early on
+ * request through injuries.py habit-promote --force).
+ */
+export async function promoteHabitVersion(id: string): Promise<RecoveryPlanItem> {
+  assertUuid(id, 'habit_id')
+  const habits = await getHabits()
+  const target = habits.find((habit) => habit.id === id)
+  if (!target) throw new Error('That habit version no longer exists.')
+  const familyId = habitFamilyId(target)
+  const family = habits.filter((habit) => habitFamilyId(habit) === familyId)
+  if (habitVersionState(target, family) !== 'upcoming') {
+    throw new Error('Only an upcoming version can be started.')
+  }
+  const today = await currentUserDateKey()
+  const checks = (await getHabitChecks('2000-01-01')).filter((check) =>
+    family.some((habit) => habit.id === check.item_id)
+  )
+  const progress = unlockProgress(
+    target.unlock_rule,
+    doneDaysByFamily(checks, family).get(familyId),
+    today
+  )
+  if (progress && !progress.eligible) {
+    throw new Error(`Still locked: ${progress.done} of ${progress.needed} weeks done.`)
+  }
+
+  const supabase = getClient()
+  const now = new Date().toISOString()
+  const current = family.filter((habit) => habit.active).map((habit) => habit.id)
+  if (current.length > 0) {
+    const { error } = await supabase
+      .from('recovery_plan_items')
+      .update({ active: false, updated_at: now })
+      .in('id', current)
+      .is('injury_id', null)
+    if (error) throw new Error(`promoteHabitVersion (retire): ${error.message}`)
+  }
+  const { data, error } = await supabase
+    .from('recovery_plan_items')
+    .update({ active: true, started_on: today, updated_at: now })
+    .eq('id', id)
+    .is('injury_id', null)
+    .select(HABIT_COLUMNS)
+    .single()
+  if (error) throw new Error(`promoteHabitVersion: ${error.message}`)
+  return toHabit(data)
 }
 
 export async function getHabitChecks(fromDate: string): Promise<PlanItemCheck[]> {

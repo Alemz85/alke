@@ -721,6 +721,38 @@ def validate_phases(phases: object, start_week: int, at: str) -> list[dict] | No
     return normalized
 
 
+def validate_steps(steps: object, where: str) -> list[dict] | None:
+    """Validate and normalize a structured `steps` array (or null) on its own.
+
+    Shared by the plan contract and by `plan-update --steps-file` /
+    `habit-update --steps-file`, which used to validate through a synthetic
+    exercise wrapper with no catalog link and so failed the plan contract's
+    own catalog check whatever steps were passed (agent_log #56)."""
+    if steps is None:
+        return None
+    if not isinstance(steps, list):
+        sys.exit(f"invalid plan: {where} must be an array or null")
+    normalized = []
+    for j, step in enumerate(steps):
+        if not isinstance(step, dict) or not isinstance(step.get("name"), str) or not step["name"].strip():
+            sys.exit(f"invalid plan: {where}[{j}] requires a name")
+        normalized_step = {key: step.get(key) for key in (
+            "name", "sets", "reps", "duration_seconds", "distance_m", "per_side", "note")}
+        for field, maximum in (("sets", 20), ("reps", 1000), ("duration_seconds", 3600), ("distance_m", 10000)):
+            value = normalized_step[field]
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0 or value > maximum):
+                sys.exit(f"invalid plan: {where}[{j}].{field} is out of range")
+        if normalized_step["per_side"] is not None and not isinstance(normalized_step["per_side"], bool):
+            sys.exit(f"invalid plan: {where}[{j}].per_side must be boolean or null")
+        if sum(normalized_step[field] is not None for field in ("reps", "duration_seconds", "distance_m")) != 1:
+            sys.exit(f"invalid plan: {where}[{j}] requires exactly one dose measure")
+        if normalized_step["note"] is not None and not isinstance(normalized_step["note"], str):
+            sys.exit(f"invalid plan: {where}[{j}].note must be a string or null")
+        normalized_step["name"] = normalized_step["name"].strip()
+        normalized.append(normalized_step)
+    return normalized
+
+
 def validate_plan_document(plan: object) -> list[dict]:
     """Validate the complete canonical plan before any network mutation."""
     if not isinstance(plan, dict) or not isinstance(plan.get("approach"), str) or not plan["approach"].strip():
@@ -767,26 +799,7 @@ def validate_plan_document(plan: object) -> list[dict]:
         if item["create"] is not None and not isinstance(item["create"], bool):
             sys.exit(f"invalid plan: items[{i}].create must be true, false, or null")
         item["create"] = bool(item["create"])
-        steps = item["steps"]
-        if steps is not None and not isinstance(steps, list):
-            sys.exit(f"invalid plan: items[{i}].steps must be an array or null")
-        for j, step in enumerate(steps or []):
-            if not isinstance(step, dict) or not isinstance(step.get("name"), str) or not step["name"].strip():
-                sys.exit(f"invalid plan: items[{i}].steps[{j}] requires a name")
-            normalized_step = {key: step.get(key) for key in (
-                "name", "sets", "reps", "duration_seconds", "distance_m", "per_side", "note")}
-            for field, maximum in (("sets", 20), ("reps", 1000), ("duration_seconds", 3600), ("distance_m", 10000)):
-                value = normalized_step[field]
-                if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0 or value > maximum):
-                    sys.exit(f"invalid plan: items[{i}].steps[{j}].{field} is out of range")
-            if normalized_step["per_side"] is not None and not isinstance(normalized_step["per_side"], bool):
-                sys.exit(f"invalid plan: items[{i}].steps[{j}].per_side must be boolean or null")
-            if sum(normalized_step[field] is not None for field in ("reps", "duration_seconds", "distance_m")) != 1:
-                sys.exit(f"invalid plan: items[{i}].steps[{j}] requires exactly one dose measure")
-            if normalized_step["note"] is not None and not isinstance(normalized_step["note"], str):
-                sys.exit(f"invalid plan: items[{i}].steps[{j}].note must be a string or null")
-            normalized_step["name"] = normalized_step["name"].strip()
-            steps[j] = normalized_step
+        item["steps"] = validate_steps(item["steps"], f"items[{i}].steps")
         item["phases"] = validate_phases(item["phases"], item["start_week"], f"items[{i}]")
         if item["kind"] == "constraint":
             if any(item[field] is not None for field in ("weekly_target", "green_min", "yellow_min", "exercise", "body_part", "target_sets", "target_reps", "steps", "phases")) or item["create"]:
@@ -998,14 +1011,7 @@ def cmd_plan_update(args) -> None:
                 raw_steps = json.loads(pathlib.Path(args.steps_file).read_text())
             except (OSError, json.JSONDecodeError) as exc:
                 sys.exit(f"cannot read steps JSON: {exc}")
-            validated = validate_plan_document({
-                "approach": "Validate steps",
-                "items": [{"name": "Steps", "kind": "exercise", "weekly_target": 1,
-                           "green_min": 1, "yellow_min": 1, "start_week": 1,
-                           "note": None, "exercise": None,
-                           "target_sets": None, "target_reps": None, "steps": raw_steps}],
-            })
-            body["steps"] = validated[0]["steps"]
+            body["steps"] = validate_steps(raw_steps, "steps")
     if args.target is not None:
         if args.target == "none":
             body["weekly_target"] = None
@@ -1145,36 +1151,138 @@ def week_bounds(today: str) -> tuple[str, str]:
     return monday.isoformat(), (monday + datetime.timedelta(days=6)).isoformat()
 
 
-def cmd_habits(_args) -> None:
-    rows = _request("GET", "recovery_plan_items", params={
-        "injury_id": "is.null",
-        "select": "id,name,weekly_target,note,active",
-        "order": "active.desc,created_at",
+def habit_family(row: dict) -> str:
+    """A habit's version family: its family_id, or its own id (every habit made
+    before versions existed is a family of one)."""
+    return row.get("family_id") or row["id"]
+
+
+def _has_run(row: dict) -> bool:
+    """A version that is or has been the current one: active, started, or an
+    original v1 (which predates start dates)."""
+    return bool(row.get("active")) or row.get("started_on") is not None or (row.get("version") or 1) == 1
+
+
+def habit_version_state(row: dict, family: list[dict]) -> str:
+    """'current' (active), 'upcoming' (never run, later than every version that
+    has) or 'retired'. Mirrors habitVersionState in the app's lib/habits.ts —
+    keep the two in step."""
+    if row.get("active"):
+        return "current"
+    if _has_run(row):
+        return "retired"
+    latest_run = max((r.get("version") or 1 for r in family if _has_run(r)), default=0)
+    return "upcoming" if (row.get("version") or 1) > latest_run else "retired"
+
+
+def weeks_at_minimum(days: set[str], minimum: int, today: str, max_weeks: int = 52) -> int:
+    """Weeks in a row with at least `minimum` ticked days, counting back from the
+    last finished week; the current week adds one once it has reached it too, so
+    an unfinished week never breaks a run. Mirrors targetStreakWeeks in the app."""
+    monday = datetime.date.fromisoformat(week_bounds(today)[0])
+
+    def count(start: datetime.date) -> int:
+        return sum((start + datetime.timedelta(days=i)).isoformat() in days for i in range(7))
+
+    streak = 1 if count(monday) >= minimum else 0
+    for back in range(1, max_weeks + 1):
+        if count(monday - datetime.timedelta(days=7 * back)) < minimum:
+            break
+        streak += 1
+    return streak
+
+
+def unlock_progress(rule: dict | None, family_days: set[str], today: str) -> tuple[int, int, bool] | None:
+    """(weeks done, weeks needed, eligible) for an upcoming version's unlock rule."""
+    if not rule or not rule.get("weeks") or not rule.get("min_per_week"):
+        return None
+    done = weeks_at_minimum(family_days, int(rule["min_per_week"]), today)
+    return min(done, int(rule["weeks"])), int(rule["weeks"]), done >= int(rule["weeks"])
+
+
+def _habit_rows() -> list[dict]:
+    # select=* so this reads a database before or after the versions migration.
+    return _request("GET", "recovery_plan_items", params={
+        "injury_id": "is.null", "select": "*", "order": "created_at",
     })
+
+
+def _checks_for(ids: list[str], since: str | None = None) -> list[dict]:
+    if not ids:
+        return []
+    params = {"item_id": f"in.({','.join(ids)})", "select": "item_id,done_date"}
+    if since:
+        params["done_date"] = f"gte.{since}"
+    return _request("GET", "plan_item_checks", params=params)
+
+
+def cmd_habits(_args) -> None:
+    rows = _habit_rows()
     if not rows:
         print("_no standalone habits_")
         return
     today = user_today()
     monday, sunday = week_bounds(today)
-    ids = ",".join(r["id"] for r in rows)
-    checks = _request("GET", "plan_item_checks", params={
-        "item_id": f"in.({ids})",
-        "done_date": f"gte.{monday}",
-        "select": "item_id,done_date",
-    })
-    days_by_item: dict[str, list[str]] = {}
-    for check in checks:
-        if check["done_date"][:10] <= sunday:
-            days_by_item.setdefault(check["item_id"], []).append(check["done_date"][:10])
-    print(f"Today {today} · week {monday} to {sunday}")
-    print("| id | name | this week | target/wk | done today | days this week | note | active |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    families: dict[str, list[dict]] = {}
     for r in rows:
-        days = sorted(days_by_item.get(r["id"], []))
-        weekdays = ", ".join(datetime.date.fromisoformat(d).strftime("%a") for d in days)
-        note = (r.get("note") or "").replace("|", "\\|").replace("\n", " ")
-        print(f"| {r['id']} | {r.get('name') or ''} | {len(days)} | {r.get('weekly_target') or ''} | "
-              f"{'yes' if today in days else 'no'} | {weekdays} | {note} | {r.get('active')} |")
+        families.setdefault(habit_family(r), []).append(r)
+    since = (datetime.date.fromisoformat(monday) - datetime.timedelta(days=7 * 53)).isoformat()
+    checks = _checks_for([r["id"] for r in rows], since)
+    family_of = {r["id"]: habit_family(r) for r in rows}
+    days_by_family: dict[str, set[str]] = {}
+    for check in checks:
+        days_by_family.setdefault(family_of[check["item_id"]], set()).add(check["done_date"][:10])
+    print(f"Today {today} · week {monday} to {sunday}. Ticks count across a habit's versions.")
+    print("| id | name | version | state | this week | target/wk | done today | days this week | note |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    upcoming_lines = []
+    for family_id, family in families.items():
+        days = days_by_family.get(family_id, set())
+        week_days = sorted(d for d in days if monday <= d <= sunday)
+        weekdays = ", ".join(datetime.date.fromisoformat(d).strftime("%a") for d in week_days)
+        for r in sorted(family, key=lambda r: r.get("version") or 1):
+            state = habit_version_state(r, family)
+            if state == "retired" and any(x.get("active") for x in family):
+                continue  # history of a live habit: `habit-versions <id>` shows it
+            note = (r.get("note") or "").replace("|", "\\|").replace("\n", " ")
+            if len(note) > 160:
+                note = note[:159] + "…"
+            print(f"| {r['id']} | {r.get('name') or ''} | v{r.get('version') or 1} | "
+                  f"{state if r.get('active') or state == 'upcoming' else 'archived'} | {len(week_days)} | "
+                  f"{r.get('weekly_target') or ''} | {'yes' if today in days else 'no'} | {weekdays} | {note} |")
+            if state == "upcoming":
+                progress = unlock_progress(r.get("unlock_rule"), days, today)
+                rule = r.get("unlock_rule") or {}
+                text = (f"{progress[0]}/{progress[1]} weeks at {rule['min_per_week']}+"
+                        f"{' — ELIGIBLE: start it with habit-promote' if progress[2] else ''}"
+                        if progress else "no unlock rule (start it any time)")
+                extra = f"; also: {rule['note']}" if rule.get("note") else ""
+                upcoming_lines.append(f"- {r.get('name')} v{r.get('version')} ({r['id']}): {text}{extra}")
+    if upcoming_lines:
+        print("\nUpcoming versions:")
+        print("\n".join(upcoming_lines))
+
+
+def cmd_habit_versions(args) -> None:
+    rows = _habit_rows()
+    row = next((r for r in rows if r["id"] == args.id), None)
+    if row is None:
+        sys.exit(f"no standalone habit with id {args.id}")
+    family = [r for r in rows if habit_family(r) == habit_family(row)]
+    checks = _checks_for([r["id"] for r in family])
+    per_item: dict[str, int] = {}
+    for c in checks:
+        per_item[c["item_id"]] = per_item.get(c["item_id"], 0) + 1
+    print(f"{row.get('name')}: {len(family)} version(s), {len(checks)} ticked days in total")
+    for r in sorted(family, key=lambda r: r.get("version") or 1):
+        steps = r.get("steps") or []
+        print(f"\n## v{r.get('version') or 1} · {habit_version_state(r, family)} · id {r['id']}"
+              f" · started {r.get('started_on') or 'original'} · {per_item.get(r['id'], 0)} days ticked")
+        print(f"target {r.get('weekly_target')}/wk · unlock rule: {json.dumps(r.get('unlock_rule'))}")
+        if r.get("note"):
+            print(f"note: {r['note']}")
+        for step in steps:
+            print(f"- {step.get('name')}: {step_dose_text(step)}" + (f" ({step['note']})" if step.get("note") else ""))
 
 
 def cmd_habit_add(args) -> None:
@@ -1196,6 +1304,31 @@ def cmd_habit_add(args) -> None:
     print(f"created habit {rows[0]['id']}")
 
 
+def parse_unlock_rule(args) -> dict | None:
+    """--unlock-weeks / --unlock-min / --unlock-note → the unlock_rule jsonb."""
+    weeks, minimum, note = args.unlock_weeks, args.unlock_min, args.unlock_note
+    if weeks is None and minimum is None and note is None:
+        return None
+    if weeks is None or minimum is None:
+        sys.exit("an unlock rule needs both --unlock-weeks and --unlock-min")
+    if not 1 <= weeks <= 26 or not 1 <= minimum <= 7:
+        sys.exit("--unlock-weeks must be 1-26 and --unlock-min 1-7")
+    rule = {"weeks": weeks, "min_per_week": minimum}
+    if note and note.strip():
+        rule["note"] = note.strip()
+    return rule
+
+
+def _steps_from_file(path: str) -> list[dict] | None:
+    if path == "none":
+        return None
+    try:
+        raw_steps = json.loads(pathlib.Path(path).read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        sys.exit(f"cannot read steps JSON: {exc}")
+    return validate_steps(raw_steps, "steps")
+
+
 def cmd_habit_update(args) -> None:
     body: dict = {"updated_at": "now()"}
     if args.name is not None:
@@ -1208,8 +1341,16 @@ def cmd_habit_update(args) -> None:
         body["note"] = None if args.note.strip().lower() == "none" else args.note
     if args.active is not None:
         body["active"] = args.active == "true"
+    if getattr(args, "steps_file", None) is not None:
+        body["steps"] = _steps_from_file(args.steps_file)
+    if getattr(args, "exercise", None) is not None:
+        body["exercise_id"] = None if args.exercise == "none" else resolve_exercise(args.exercise)["id"]
+    rule = parse_unlock_rule(args) if hasattr(args, "unlock_weeks") else None
+    if rule is not None:
+        body["unlock_rule"] = rule
     if len(body) == 1:
-        sys.exit("nothing to update: pass --name, --target, --note or --active")
+        sys.exit("nothing to update: pass --name, --target, --note, --active, --steps-file, "
+                 "--exercise or an unlock rule")
     # injury_id=is.null keeps this verb from touching an injury's plan item.
     rows = _request("PATCH", "recovery_plan_items",
                     params={"id": f"eq.{args.id}", "injury_id": "is.null"},
@@ -1217,6 +1358,67 @@ def cmd_habit_update(args) -> None:
     if not rows:
         sys.exit(f"no standalone habit with id {args.id} (an injury's plan item? use plan-update)")
     print(f"updated habit {args.id}")
+
+
+def cmd_habit_version(args) -> None:
+    """Create the next version of a habit: inactive and not started (UPCOMING),
+    usually with an unlock rule. Ticks keep counting on the current version until
+    `habit-promote` starts this one."""
+    rows = _habit_rows()
+    base = next((r for r in rows if r["id"] == args.id), None)
+    if base is None:
+        sys.exit(f"no standalone habit with id {args.id}")
+    family_id = habit_family(base)
+    family = [r for r in rows if habit_family(r) == family_id]
+    if any(habit_version_state(r, family) == "upcoming" for r in family):
+        sys.exit("this habit already has an upcoming version: edit it with habit-update")
+    if not base.get("family_id"):
+        # The original row joins its own family explicitly.
+        _request("PATCH", "recovery_plan_items", params={"id": f"eq.{base['id']}", "injury_id": "is.null"},
+                 body={"family_id": family_id}, prefer="return=minimal")
+    body = {
+        "injury_id": None, "kind": "habit", "active": False,
+        "family_id": family_id,
+        "version": max(r.get("version") or 1 for r in family) + 1,
+        "name": (args.name or base.get("name") or "").strip(),
+        "weekly_target": parse_habit_target(args.target) if args.target else base.get("weekly_target"),
+        "note": args.note if args.note is not None else base.get("note"),
+        "exercise_id": base.get("exercise_id"),
+        "steps": _steps_from_file(args.steps_file) if args.steps_file else base.get("steps"),
+        "unlock_rule": parse_unlock_rule(args),
+    }
+    if args.exercise:
+        body["exercise_id"] = None if args.exercise == "none" else resolve_exercise(args.exercise)["id"]
+    created = _request("POST", "recovery_plan_items", body=body, prefer="return=representation")
+    print(f"created {body['name']} v{body['version']} (upcoming): {created[0]['id']}")
+
+
+def cmd_habit_promote(args) -> None:
+    """Make an upcoming version current: it becomes active from today and the
+    version before it is retired. Refuses while the unlock rule is unmet unless
+    --force (the user asked to start early)."""
+    rows = _habit_rows()
+    target = next((r for r in rows if r["id"] == args.id), None)
+    if target is None:
+        sys.exit(f"no standalone habit with id {args.id}")
+    family = [r for r in rows if habit_family(r) == habit_family(target)]
+    if habit_version_state(target, family) != "upcoming":
+        sys.exit("only an upcoming version can be started")
+    today = user_today()
+    if not args.force:
+        checks = _checks_for([r["id"] for r in family])
+        days = {c["done_date"][:10] for c in checks}
+        progress = unlock_progress(target.get("unlock_rule"), days, today)
+        if progress is not None and not progress[2]:
+            sys.exit(f"locked: {progress[0]}/{progress[1]} weeks at {target['unlock_rule']['min_per_week']}+ "
+                     "so far (pass --force only if the user asked to start early)")
+    for r in family:
+        if r.get("active"):
+            _request("PATCH", "recovery_plan_items", params={"id": f"eq.{r['id']}", "injury_id": "is.null"},
+                     body={"active": False, "updated_at": "now()"}, prefer="return=minimal")
+    _request("PATCH", "recovery_plan_items", params={"id": f"eq.{target['id']}", "injury_id": "is.null"},
+             body={"active": True, "started_on": today, "updated_at": "now()"}, prefer="return=minimal")
+    print(f"started {target.get('name')} v{target.get('version')} today ({today})")
 
 
 def main() -> None:
@@ -1388,7 +1590,39 @@ def main() -> None:
     p_habit_upd.add_argument("--target", help=HABIT_TARGET_HELP)
     p_habit_upd.add_argument("--note", help="new note, or 'none' to clear it")
     p_habit_upd.add_argument("--active", choices=["true", "false"], help="false archives it")
+    p_habit_upd.add_argument("--steps-file", dest="steps_file",
+                             help="JSON array of structured steps, or 'none' to clear them")
+    p_habit_upd.add_argument("--exercise", help="catalog exercise to link (a Gym log of it ticks the habit), or 'none'")
+    p_habit_upd.add_argument("--unlock-weeks", dest="unlock_weeks", type=int,
+                             help="upcoming version: finished weeks in a row needed to unlock it")
+    p_habit_upd.add_argument("--unlock-min", dest="unlock_min", type=int,
+                             help="upcoming version: ticked days a week that count toward --unlock-weeks")
+    p_habit_upd.add_argument("--unlock-note", dest="unlock_note",
+                             help="upcoming version: a further condition the user judges, shown as text")
     p_habit_upd.set_defaults(func=cmd_habit_update)
+
+    p_habit_vers = sub.add_parser("habit-versions", help="Show every version of a habit with its steps")
+    p_habit_vers.add_argument("id", help="id of any version of the habit")
+    p_habit_vers.set_defaults(func=cmd_habit_versions)
+
+    p_habit_ver = sub.add_parser("habit-version",
+                                 help="Create the next (upcoming, locked) version of a habit")
+    p_habit_ver.add_argument("id", help="id of the habit's current version")
+    p_habit_ver.add_argument("--name", help="defaults to the current name")
+    p_habit_ver.add_argument("--target", help=f"{HABIT_TARGET_HELP}; defaults to the current target")
+    p_habit_ver.add_argument("--note", help="the version's description; defaults to the current note")
+    p_habit_ver.add_argument("--steps-file", dest="steps_file", help="JSON array of structured steps")
+    p_habit_ver.add_argument("--exercise", help="catalog exercise to link, or 'none'")
+    p_habit_ver.add_argument("--unlock-weeks", dest="unlock_weeks", type=int)
+    p_habit_ver.add_argument("--unlock-min", dest="unlock_min", type=int)
+    p_habit_ver.add_argument("--unlock-note", dest="unlock_note")
+    p_habit_ver.set_defaults(func=cmd_habit_version)
+
+    p_habit_pro = sub.add_parser("habit-promote", help="Start an upcoming habit version (retires the current one)")
+    p_habit_pro.add_argument("id", help="id of the upcoming version")
+    p_habit_pro.add_argument("--force", action="store_true",
+                             help="start before the unlock rule is met, only when the user asks")
+    p_habit_pro.set_defaults(func=cmd_habit_promote)
 
     args = parser.parse_args()
     args.func(args)
