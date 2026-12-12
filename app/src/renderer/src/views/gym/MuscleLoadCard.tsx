@@ -63,7 +63,9 @@ function GroupRow({
               <div key={m.muscle} className="gym-mv-muscle-row">
                 <span className="gym-mv-muscle-name">{displayBodyPart(m.muscle)}</span>
                 <FatigueTag fatigue={m.fatigue} lowData={m.lowData} />
-                <span className="gym-mv-muscle-sets tabular-nums">{fmtSets(m.weekSets)}</span>
+                <span className="gym-mv-muscle-sets tabular-nums">
+                  {fmtSets(period === 'week' ? m.weekSets : m.monthSets)}
+                </span>
               </div>
             ))
           )}

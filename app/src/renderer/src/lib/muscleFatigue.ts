@@ -47,6 +47,7 @@ export interface MuscleDetail {
   muscle: string
   fatigue: number
   weekSets: number
+  monthSets: number
   lowData: boolean
 }
 
@@ -1121,6 +1122,7 @@ export function computeMuscleFatigue(input: MuscleFatigueInput): MuscleFatigueRe
         muscle: m,
         fatigue: st.fatigue,
         weekSets: volumes.week.get(m) ?? 0,
+        monthSets: volumes.month.get(m) ?? 0,
         lowData
       }
     })

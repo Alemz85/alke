@@ -337,6 +337,9 @@ describe('share weighting and volume rollup', () => {
     expect(chest.volumeWeekSets).toBeCloseTo(1.0, 10) // only 07-08
     expect(chest.volumePrevWeekSets).toBeCloseTo(2.0, 10) // 07-02 and 06-30 both in W27
     expect(chest.volumeMonthSets).toBeCloseTo(2.0, 10) // 07-08 and 07-02 in July
+    // The per-muscle rows carry the same windows, so the month view's detail rows add up.
+    expect(muscleDetail(chest, 'chest').weekSets).toBeCloseTo(1.0, 10)
+    expect(muscleDetail(chest, 'chest').monthSets).toBeCloseTo(2.0, 10)
   })
 })
 
